@@ -1,5 +1,16 @@
 # MilestoneKeys Changelog
 
+## [1.2.1] - Unreleased
+### Changed
+- TOC `## Interface` now lists `120107, 120200` (patch 12.1.7 and 12.2.0, Midnight: Eclipse). The addon loads clean on live today and on 12.2 when it ships.
+
+### Fixed
+- Auto-selecting the current dungeon outside a running key now matches on the instance ID instead of the dungeon's name. `C_ChallengeMode.GetMapUIInfo` has returned the instance map ID as its sixth value since patch 11.2.0, the same number `GetInstanceInfo` gives as its eighth. Names with punctuation (Magisters' Terrace, Uldaman: Legacy of Tyr) can differ between the two APIs; IDs cannot. The old name match stays as a fallback.
+
+### Notes
+- **No dungeon data changes are needed for the Season 3 pool.** It is read at runtime as before. Season 3 pool for reference: Thraegar's Stand (new in 12.2), Magisters' Terrace, Maisara Caverns (Midnight); The Underrot (BfA); Iron Docks (WoD); Sanguine Depths (Shadowlands); The Stonecore (Cataclysm); Uldaman: Legacy of Tyr (Dragonflight).
+- Predictive pull alerts need an MDT release with Season 3 routes. Without one, the MDT section stays empty for the new dungeons; milestones still work.
+
 ## [1.2.0] - 2026-10-11
 ### Added
 - A keystone reroll reminder feature. After a timed Mythic+ run completed on someone else's key (not the player's own), where the completed key's level is >= the level of the key currently in the player's bags, the addon reminds the player that Lindormi can reroll their own keystone before they leave. Reminder-only; the addon never automates or interacts with the Lindormi NPC gossip.

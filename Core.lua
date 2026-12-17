@@ -361,21 +361,32 @@ function MK:GetCurrentDungeonContext()
     end
 
     -- Priority 2: Inside an instance that is a valid M+ dungeon.
-    -- Match by name: GetMapUIInfo returns 5 values (name, id, timeLimit, texture, bg);
-    -- there is no instance-map-ID field, so name comparison is the correct approach.
+    -- Match by instance ID first: since patch 11.2.0 GetMapUIInfo returns the instance
+    -- map ID as its sixth value (name, id, timeLimit, texture, bg, mapID), the same
+    -- number GetInstanceInfo returns as its eighth. Name comparison is kept only as a
+    -- fallback, because names with punctuation can differ between the two APIs.
     local inInstance, instanceType = IsInInstance()
     if inInstance and instanceType == "party" then
-        local instanceName = GetInstanceInfo()
-        if instanceName then
+        local instanceName, _, _, _, _, _, _, instanceID = GetInstanceInfo()
+        if instanceName or instanceID then
             local ok, challengeMaps = pcall(function() return C_ChallengeMode.GetMapTable() end)
             if ok and challengeMaps then
+                local nameMatch
                 for _, challengeMapID in ipairs(challengeMaps) do
-                    local ok2, dungeonName = pcall(function()
+                    local ok2, dungeonName, _, _, _, _, dungeonInstanceID = pcall(function()
                         return C_ChallengeMode.GetMapUIInfo(challengeMapID)
                     end)
-                    if ok2 and dungeonName == instanceName then
-                        return challengeMapID, "in_instance"
+                    if ok2 then
+                        if instanceID and dungeonInstanceID and dungeonInstanceID == instanceID then
+                            return challengeMapID, "in_instance"
+                        end
+                        if not nameMatch and instanceName and dungeonName == instanceName then
+                            nameMatch = challengeMapID
+                        end
                     end
+                end
+                if nameMatch then
+                    return nameMatch, "in_instance"
                 end
             end
         end

@@ -18,7 +18,7 @@ three places, all of which pick up new dungeons automatically:
 | Location | Call |
 |---|---|
 | `UI.lua` `BuildDungeonList()` | `C_ChallengeMode.GetMapTable()`, rebuilt each time the options panel opens |
-| `Core.lua` `GetCurrentDungeonContext()` | Same call, matching `GetInstanceInfo()` against `GetMapUIInfo()` |
+| `Core.lua` `GetCurrentDungeonContext()` | Same call, matching `GetInstanceInfo()` instance ID (8th return) against `GetMapUIInfo()` 6th return, name as fallback |
 | `Predict.lua` `GetMDTDungeonIdx()` | Resolves `challengeMapID` → MDT `dungeonIdx`; MDT owns route and forces data |
 
 Interface number format is the patch version with periods and leading zeroes
