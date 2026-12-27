@@ -136,101 +136,42 @@ function MK_Predict_OnCriteriaUpdate(MK)
 end
 
 -- -------------------------------------------------------
--- UI section builder (called from UI.lua:BuildPanel)
--- Returns a refresh function the caller invokes when the
--- selected dungeon changes.
+-- UI section (called from UI.lua: the Milestones page)
+-- finishTyping saves anything half-typed in the milestone list.
 -- -------------------------------------------------------
-function MK_Predict_BuildUI(MK, frame, getSelectedMapID, onMilestoneAdded)
-    local AG  = LibStub("AceGUI-3.0")
-    local MDT = GetMDT()
-
-    local sepMDT = AG:Create("Heading")
-    sepMDT:SetFullWidth(true)
-    sepMDT:SetText("MDT Route Import")
-    frame:AddChild(sepMDT)
-
-    if not MDT then
-        local muted = AG:Create("Label")
-        muted:SetText("|cff888888Install MDT to enable route import.|r")
-        muted:SetFullWidth(true)
-        frame:AddChild(muted)
-        return function() end
-    end
-
-    -- ── Preset dropdown ─────────────────────────────────
-    local selectedPresetIdx = 1
-
-    local presetDrop = AG:Create("Dropdown")
-    presetDrop:SetLabel("Saved Route")
-    presetDrop:SetWidth(240)
-    frame:AddChild(presetDrop)
-
-    presetDrop:SetCallback("OnValueChanged", function(_, _, val)
-        selectedPresetIdx = tonumber(val) or 1
-    end)
-
-    local function RefreshRouteList()
-        local mapID = getSelectedMapID()
-        local list, order = {}, {}
-
-        if not mapID then
-            list["0"] = "|cff888888Select a dungeon profile above to load MDT routes|r"
-            order     = { "0" }
-            selectedPresetIdx = 0
-            presetDrop:SetList(list, order)
-            presetDrop:SetValue("0")
-            return
-        end
-
-        local dungeonIdx = GetMDTDungeonIdx(mapID)
-        if dungeonIdx then
-            local presets = GetDungeonPresets(MDT, dungeonIdx)
-            if presets then
-                for i, p in ipairs(presets) do
-                    if p.text ~= "<New Route>" then
-                        local key = tostring(i)
-                        list[key] = p.text or ("Route " .. i)
-                        table.insert(order, key)
-                    end
-                end
-            end
-        end
-
-        if not next(list) then
-            list["0"]  = "|cff888888No saved MDT routes for this dungeon|r"
-            order      = { "0" }
-            selectedPresetIdx = 0
-        else
-            selectedPresetIdx = 1
-        end
-
-        presetDrop:SetList(list, order)
-        presetDrop:SetValue(order[1])
-    end
-
-    RefreshRouteList()
-
-    -- ── Pull number input ───────────────────────────────
+function MK_Predict_BuildUI(MK, page, getSelectedMapID, finishTyping)
+    local skin = MK.skin
+    local pickedRoute, pickedFor        -- the route picked, and the dungeon it belongs to
     local selectedPull = 1
 
-    local pullBox = AG:Create("EditBox")
-    pullBox:SetLabel("Up to pull #")
-    pullBox:SetWidth(80)
-    pullBox:SetText("1")
-    pullBox:SetCallback("OnEnterPressed", function(_, _, val)
-        selectedPull = math.max(1, tonumber(val) or 1)
-        pullBox:ClearFocus()
-    end)
-    frame:AddChild(pullBox)
+    local function NoMDT() return GetMDT() == nil end
 
-    -- ── Calculate & Add button ──────────────────────────
-    local calcBtn = AG:Create("Button")
-    calcBtn:SetText("Calculate & Add")
-    calcBtn:SetWidth(150)
-    calcBtn:SetCallback("OnClick", function()
-        -- Honour whatever is in the box even if the user didn't press Enter.
-        selectedPull = math.max(1, tonumber(pullBox:GetText()) or selectedPull)
-        local mapID = getSelectedMapID()
+    -- Saved routes for the dungeon being edited: { index=, name= }
+    local function Routes()
+        local MDT, mapID = GetMDT(), getSelectedMapID()
+        local dungeonIdx = MDT and GetMDTDungeonIdx(mapID)
+        local routes = {}
+        for i, p in ipairs(dungeonIdx and GetDungeonPresets(MDT, dungeonIdx) or {}) do
+            if p.text ~= "<New Route>" then
+                routes[#routes + 1] = { index = i, name = p.text or ("Route " .. i) }
+            end
+        end
+        return routes
+    end
+
+    -- The route in use: the one picked, or the dungeon's first.
+    local function CurrentRoute()
+        local routes = Routes()
+        if pickedFor == getSelectedMapID() then
+            for _, route in ipairs(routes) do
+                if route.index == pickedRoute then return route end
+            end
+        end
+        return routes[1]
+    end
+
+    local function Calculate()
+        local MDT, mapID = GetMDT(), getSelectedMapID()
         if not mapID then
             print("|cffF5B80E[MilestoneKeys]|r Select a dungeon profile first.")
             return
@@ -240,8 +181,9 @@ function MK_Predict_BuildUI(MK, frame, getSelectedMapID, onMilestoneAdded)
             print("|cffF5B80E[MilestoneKeys]|r This dungeon has no MDT data.")
             return
         end
+        local route   = CurrentRoute()
         local presets = GetDungeonPresets(MDT, dungeonIdx)
-        local preset  = presets and presets[selectedPresetIdx]
+        local preset  = route and presets and presets[route.index]
         if not preset then
             print("|cffF5B80E[MilestoneKeys]|r No route selected or route data missing.")
             return
@@ -255,15 +197,72 @@ function MK_Predict_BuildUI(MK, frame, getSelectedMapID, onMilestoneAdded)
         local label     = string.format("Pull %d (~%d%%)", selectedPull, threshold)
         if MK:AddMilestone(threshold, label, "sound_chat", mapID) then
             print(string.format("|cffF5B80E[MilestoneKeys]|r Added: |cff00FF96%s|r", label))
-            if onMilestoneAdded then onMilestoneAdded() end
+            page:Refresh()
         else
             print(string.format(
                 "|cffF5B80E[MilestoneKeys]|r Milestone at |cff00FF96%d%%|r already exists.",
                 threshold
             ))
         end
-    end)
-    frame:AddChild(calcBtn)
+    end
 
-    return RefreshRouteList
+    page:Section("MDT route import")
+    page:Text("Install MDT (Mythic Dungeon Tools) to enable route import.").hidden = function() return not NoMDT() end
+
+    page:Control({
+        label = "Saved route",
+        controls = { function(f)
+            return skin:CreateDropdown(f, {
+                name = "MilestoneKeysRouteDropdown", width = 260,
+                text = function()
+                    if not getSelectedMapID() then return "Pick a dungeon profile above" end
+                    local route = CurrentRoute()
+                    return route and route.name or "No saved routes here"
+                end,
+                menu = function(menu)
+                    local routes = Routes()
+                    if #routes == 0 then
+                        menu:Title(getSelectedMapID() and "No saved MDT routes for this dungeon"
+                            or "Pick a dungeon profile above first")
+                    end
+                    for _, route in ipairs(routes) do
+                        menu:Radio(route.name,
+                            function()
+                                local current = CurrentRoute()
+                                return current ~= nil and current.index == route.index
+                            end,
+                            function()
+                                pickedRoute, pickedFor = route.index, getSelectedMapID()
+                                page:Refresh()
+                            end)
+                    end
+                end,
+            })
+        end },
+    }).hidden = NoMDT
+
+    page:Control({
+        label = "Up to pull", help = "Adds a milestone at the forces % you will have after this pull.",
+        controls = {
+            function(f)
+                return skin:CreateButton(f, {
+                    text = "Calculate and add", name = "MilestoneKeysCalculateButton",
+                    onClick = function()
+                        finishTyping()
+                        Calculate()
+                    end,
+                })
+            end,
+            function(f)
+                return skin:CreateInput(f, {
+                    name = "MilestoneKeysPullInput", width = 52, numeric = true, maxLetters = 3, justify = "CENTER",
+                    commitOnBlur = true,
+                    get = function() return selectedPull end,
+                    -- Counts as typed, so the button works without pressing Enter first.
+                    onChange = function(text) selectedPull = math.max(1, tonumber(text) or 1) end,
+                    onCommit = function(_, box) box:Sync() end,
+                })
+            end,
+        },
+    }).hidden = NoMDT
 end

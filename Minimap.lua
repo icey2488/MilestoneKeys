@@ -6,56 +6,27 @@
 -- Tooltip: live forces % when a key is active.
 -- ============================================================
 
-local DropdownFrame
-
-local function ShowRightClickMenu(MK)
-    if not DropdownFrame then
-        DropdownFrame = CreateFrame("Frame", "MKMinimapDropdown", UIParent, "UIDropDownMenuTemplate")
+local function SetAllMilestones(MK, enabled)
+    for _, ms in ipairs(MK:GetMilestones()) do
+        ms.enabled = enabled
     end
+    MK_UI_Refresh()
+end
 
-    UIDropDownMenu_Initialize(DropdownFrame, function(_, level)
-        local info = UIDropDownMenu_CreateInfo()
-
-        info.text         = "MilestoneKeys"
-        info.isTitle      = true
-        info.notCheckable = true
-        UIDropDownMenu_AddButton(info, level)
-
-        info              = UIDropDownMenu_CreateInfo()
-        info.text         = "Enable All Milestones"
-        info.notCheckable = true
-        info.func         = function()
-            for _, ms in ipairs(MK:GetMilestones()) do
-                ms.enabled = true
-            end
-        end
-        UIDropDownMenu_AddButton(info, level)
-
-        info              = UIDropDownMenu_CreateInfo()
-        info.text         = "Disable All Milestones"
-        info.notCheckable = true
-        info.func         = function()
-            for _, ms in ipairs(MK:GetMilestones()) do
-                ms.enabled = false
-            end
-        end
-        UIDropDownMenu_AddButton(info, level)
-
-        info              = UIDropDownMenu_CreateInfo()
-        info.text         = "Test Alert"
-        info.notCheckable = true
-        info.func         = function()
+local function ShowRightClickMenu(MK, owner)
+    MK.skin:OpenMenu(owner, function(menu)
+        menu:Title("MilestoneKeys")
+        menu:Button("Enable all milestones", function() SetAllMilestones(MK, true) end)
+        menu:Button("Disable all milestones", function() SetAllMilestones(MK, false) end)
+        menu:Button("Test alert", function()
             local kLevel = MK:GetKeystoneLevel()
             MK_TriggerAlert(
                 { label = "Test Alert", alertType = "sound_chat" },
                 42.7,
                 kLevel > 0 and kLevel or 10
             )
-        end
-        UIDropDownMenu_AddButton(info, level)
-    end, "MENU")
-
-    ToggleDropDownMenu(1, nil, DropdownFrame, "cursor", 0, -3)
+        end)
+    end)
 end
 
 function MK_Minimap_Init(MK)
@@ -66,11 +37,11 @@ function MK_Minimap_Init(MK)
         type  = "launcher",
         icon  = "Interface\\Icons\\Achievement_Dungeon_GloryoftheHero",
         label = "MilestoneKeys",
-        OnClick = function(_, button)
+        OnClick = function(self, button)
             if button == "LeftButton" then
                 MK_UI_Toggle(MK)
             elseif button == "RightButton" then
-                ShowRightClickMenu(MK)
+                ShowRightClickMenu(MK, self)
             end
         end,
         OnTooltipShow = function(tt)
@@ -90,11 +61,10 @@ function MK_Minimap_Init(MK)
         end,
     })
 
+    -- LibDBIcon shows its buttons at login unless this says otherwise, so calling Hide
+    -- here isn't enough.
+    MK.db.profile.minimapPos.hide = not MK.db.profile.options.minimapEnabled
     DBIcon:Register("MilestoneKeys", broker, MK.db.profile.minimapPos)
-
-    if not MK.db.profile.options.minimapEnabled then
-        DBIcon:Hide("MilestoneKeys")
-    end
 
     MK._dbicon = DBIcon
 end

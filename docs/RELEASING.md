@@ -17,7 +17,7 @@ three places, all of which pick up new dungeons automatically:
 
 | Location | Call |
 |---|---|
-| `UI.lua` `BuildDungeonList()` | `C_ChallengeMode.GetMapTable()`, rebuilt each time the options panel opens |
+| `UI.lua` profile dropdown | `C_ChallengeMode.GetMapTable()`, read each time the dropdown opens |
 | `Core.lua` `GetCurrentDungeonContext()` | Same call, matching `GetInstanceInfo()` instance ID (8th return) against `GetMapUIInfo()` 6th return, name as fallback |
 | `Predict.lua` `GetMDTDungeonIdx()` | Resolves `challengeMapID` → MDT `dungeonIdx`; MDT owns route and forces data |
 

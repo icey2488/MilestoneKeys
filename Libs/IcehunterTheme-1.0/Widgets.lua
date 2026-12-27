@@ -788,6 +788,7 @@ function Page:ThemePicker()
         end
         c.title = skin:Text(c, "strong", "text")
         c.title:SetText(Theme.names[choice])
+        c.title:SetWordWrap(false)
         c.note = skin:Text(c, "help", "textMuted")
         c.note:SetText(Theme.notes[choice])
         c.mark = skin:Text(c, "eyebrow", "accent")
@@ -827,7 +828,7 @@ function Page:ThemePicker()
             local least = 104 * max(1, Theme:TextScale() * 0.95)
             local columns = max(1, min(#cards, floor((width + 8) / (least + 8))))
             local cardWidth = floor((width - (columns - 1) * 8) / columns)
-            local inner, tallest = cardWidth - 22, 0
+            local inner, tallest = cardWidth - 18, 0
             for _, c in ipairs(cards) do
                 c.title:ClearAllPoints()
                 c.title:SetPoint("TOPLEFT", c, "TOPLEFT", 11, -36)
@@ -871,6 +872,10 @@ function Page:ThemePicker()
     } })
     share.hidden = function() return not OthersDiffer() end
     share.gap = 10
+    -- The button above depends on the other addons' themes too.
+    for _, any in ipairs(Theme.skins) do
+        any:OnChange(function() if page.frame:IsVisible() then page:Layout() end end)
+    end
     return item
 end
 

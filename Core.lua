@@ -7,6 +7,13 @@
 local ADDON_NAME = "MilestoneKeys"
 local MK = LibStub("AceAddon-3.0"):NewAddon(ADDON_NAME, "AceEvent-3.0")
 
+-- Shared look (Libs/IcehunterTheme-1.0). The options window, HUD and alert banner paint
+-- themselves through this; it reads as "auto" until the saved profile loads.
+MK.skin = LibStub("IcehunterTheme-1.0"):NewSkin(ADDON_NAME, {
+    get = function() return MK.db and MK.db.profile.theme end,
+    set = function(choice) MK.db.profile.theme = choice end,
+})
+
 -- -------------------------------------------------------
 -- Default saved variable schema
 -- -------------------------------------------------------
@@ -43,7 +50,8 @@ local DB_DEFAULTS = {
         hudFramePos     = nil, -- { point, x, y }
         hudFrameAlpha   = 0.8,
         hudLocked       = false,
-        uiState         = {},  -- AceGUI Frame status: top, left, width, height
+        uiState         = {},  -- options window: top, left, width, height
+        theme           = "auto",  -- auto, ice, frost, hc, cs
     },
 }
 
@@ -66,6 +74,7 @@ local State = {
 -- -------------------------------------------------------
 function MK:OnInitialize()
     self.db = LibStub("AceDB-3.0"):New("MilestoneKeysDB", DB_DEFAULTS, true)
+    self.skin:Apply()
     MK_UI_Init(self)
     MK_Minimap_Init(self)
     MK_Sync_Init(self)

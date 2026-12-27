@@ -76,6 +76,10 @@ table across `SCENARIO_CRITERIA_UPDATE` events.
 
 ## 2. AceGUI Backdrop Texture Gotchas
 
+> Since 1.2.1 the options window, HUD and alert banner are drawn by
+> `Libs/IcehunterTheme-1.0` and AceGUI is no longer bundled. This section is kept
+> for the alpha rules, which still apply to any texture.
+
 ### Why `SetBackdropColor(r,g,b,1)` can still look transparent
 
 Three independent alpha multipliers stack on every rendered pixel:
@@ -209,6 +213,9 @@ Fallback when a saved dungeon profile is empty: use the global milestones list.
 Surface this fallback visibly in the UI rather than silently falling back.
 
 ### AceGUI frame position persistence
+
+> Since 1.2.1 `UI.lua` reads and writes the same `db.profile.uiState` fields
+> (`top`, `left`, `width`, `height`) itself, so positions saved by AceGUI still work.
 
 `AceGUI Frame:SetStatusTable(tbl)` handles position and size persistence
 automatically. It writes on close and resize, and reads on open. Do not

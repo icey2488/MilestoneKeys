@@ -13,9 +13,10 @@ Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
 Libs\AceAddon-3.0\AceAddon-3.0.lua
 Libs\AceEvent-3.0\AceEvent-3.0.lua
 Libs\AceDB-3.0\AceDB-3.0.lua
-Libs\AceGUI-3.0\AceGUI-3.0.lua
 Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
 Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+Libs\IcehunterTheme-1.0\IcehunterTheme-1.0.lua
+Libs\IcehunterTheme-1.0\Widgets.lua
 
 # Core
 Core.lua

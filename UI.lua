@@ -1,10 +1,9 @@
 -- ============================================================
 -- MilestoneKeys - UI.lua
--- Configuration panel built with AceGUI-3.0.
+-- Options window, built from the shared Icehunter controls
+-- (Libs/IcehunterTheme-1.0).
 -- Opens via /mk  or  /milestonekeys
 -- ============================================================
-
-local AG = LibStub("AceGUI-3.0")
 
 -- Alert-type helpers: encode/decode independent sound/chat/frame flags as a
 -- plain substring string so all combinations are backward-compatible.
@@ -23,29 +22,6 @@ local function FlagsToAlertType(flags)
     if flags.chat  then table.insert(parts, "chat")  end
     if flags.frame then table.insert(parts, "frame") end
     return #parts > 0 and table.concat(parts, "_") or "none"
-end
-
--- Attach a hover tooltip to an AceGUI widget.
--- Hooks the outer frame plus interactive children (Dropdown button, Slider thumb)
--- so the tip reliably fires regardless of which element the cursor lands on.
-local function AddTooltip(widget, title, body)
-    local function showTip(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
-        GameTooltip:SetText(title, 1, 1, 1)
-        if body then GameTooltip:AddLine(body, 0.8, 0.8, 0.8, true) end
-        GameTooltip:Show()
-    end
-    local function hideTip() GameTooltip:Hide() end
-    widget.frame:SetScript("OnEnter", showTip)
-    widget.frame:SetScript("OnLeave", hideTip)
-    if widget.button then   -- Dropdown toggle button eats mouse before outer frame
-        widget.button:HookScript("OnEnter", showTip)
-        widget.button:HookScript("OnLeave", hideTip)
-    end
-    if widget.slider then   -- Slider thumb eats mouse before outer frame
-        widget.slider:HookScript("OnEnter", showTip)
-        widget.slider:HookScript("OnLeave", hideTip)
-    end
 end
 
 -- -------------------------------------------------------
@@ -76,693 +52,533 @@ function MK_UI_Init(MK)
 end
 
 -- -------------------------------------------------------
--- Panel singleton
+-- Options window
 -- -------------------------------------------------------
-local Panel = nil
+local WIDTH, HEIGHT = 820, 620
+local MIN_WIDTH, MIN_HEIGHT = 700, 450
 
--- Apply alpha to the AceGUI Frame backdrop only.
--- The AceGUI Frame uses "Interface\\DialogFrame\\UI-DialogBox-Background" which has
--- per-pixel alpha baked into the texture file; SetBackdropColor alone cannot reach
--- full opacity through that alpha. We swap the bgFile to WHITE8x8 (a fully solid
--- tile) once, then drive opacity solely through SetBackdropColor — same pattern
--- used by the HUD and Alert frames.
-local function ApplyPanelOpacity(frame, alpha)
-    if not frame or not frame.frame then return end
-    local root = frame.frame
-    if not root._mkBgPatched then
-        root:SetBackdrop({
-            bgFile   = "Interface\\Buttons\\WHITE8x8",
-            edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-            tile = true, tileSize = 32, edgeSize = 32,
-            insets = { left = 8, right = 8, top = 8, bottom = 8 }
-        })
-        root._mkBgPatched = true
+local Panel         = nil   -- created on first open, then reused
+local selectedMapID = nil   -- nil = global profile
+local contextReason = nil   -- why selectedMapID was picked: "active_key", "in_instance"
+
+local function Percent(value)
+    return string.format("%d%%", value * 100 + 0.5)
+end
+
+-- ── Saved position and size (top, left, width, height) ──
+local function SavePlacement(MK)
+    local state = MK.db.profile.uiState
+    state.top, state.left      = Panel:GetTop(), Panel:GetLeft()
+    state.width, state.height  = Panel:GetWidth(), Panel:GetHeight()
+end
+
+local function ApplyPlacement(MK)
+    local state = MK.db.profile.uiState
+    local screenW, screenH = GetScreenWidth(), GetScreenHeight()
+    local w = math.max(MIN_WIDTH, state.width or WIDTH)
+    local h = math.max(MIN_HEIGHT, state.height or HEIGHT)
+    -- Off-screen safety: forget a saved position that would land off-screen.
+    if state.left and state.top and (state.left > screenW or state.top - h > screenH
+        or state.left + w < 0 or state.top < 0) then
+        state.left, state.top = nil, nil
     end
-    root:SetBackdropColor(0, 0, 0, alpha)
+    Panel:SetSize(w, h)
+    Panel:ClearAllPoints()
+    if state.left and state.top then
+        Panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", state.left, state.top)
+    else
+        Panel:SetPoint("CENTER")
+    end
+end
+
+-- -------------------------------------------------------
+-- Milestone list: one row per milestone.
+-- Rows are reused, and hold the milestone itself rather than its index, because
+-- editing a threshold re-sorts the list.
+-- -------------------------------------------------------
+local ALERTS = {
+    { key = "sound", text = "Sound", tip = "Play the alert sound" },
+    { key = "chat",  text = "Chat",  tip = "Print a line in chat" },
+    { key = "frame", text = "Frame", tip = "Show the on-screen banner" },
+}
+
+local function CreateMilestoneList(MK, page)
+    local skin = MK.skin
+    local f    = CreateFrame("Frame", nil, page.frame)
+    local rows = {}
+    local list = {}
+
+    local empty = skin:Text(f, "body", "textMuted")
+    empty:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -4)
+
+    -- Clicking a button leaves the caret in a text box, so save what was typed there
+    -- before anything that moves the rows.
+    function list.FinishTyping()
+        for _, row in ipairs(rows) do
+            if row.threshold:HasFocus() then row.threshold:ClearFocus() end
+            if row.label:HasFocus() then row.label:ClearFocus() end
+        end
+    end
+
+    local function SetThreshold(ms, text)
+        local num = math.floor(tonumber(text) or 0)
+        if num < 1 or num > 100 or num == ms.threshold then return end
+        for _, other in ipairs(MK:GetMilestones(selectedMapID)) do
+            if other.threshold == num then return end
+        end
+        ms.threshold = num
+        MK:SortMilestones(selectedMapID)
+    end
+
+    local function SetAlerts(row, sound, chat, frame)
+        row.ms.alertType = FlagsToAlertType({ sound = sound, chat = chat, frame = frame })
+        row:Sync()
+    end
+
+    local function CreateRow()
+        local row = CreateFrame("Frame", nil, f)
+        skin:Box(row, 8, { fill = "surface", border = "border" })
+
+        row.enabled = skin:CreateChip(row, {
+            tooltip = "Use this milestone",
+            onToggle = function(on) row.ms.enabled = on end,
+        })
+        row.threshold = skin:CreateInput(row, {
+            width = 46, numeric = true, maxLetters = 3, justify = "CENTER", commitOnBlur = true,
+            get = function() return row.ms and row.ms.threshold or "" end,
+            onCommit = function(text)
+                SetThreshold(row.ms, text)
+                page:Refresh()
+            end,
+        })
+        row.percent = skin:Text(row, "body", "textMuted")
+        row.percent:SetText("%")
+        row.label = skin:CreateInput(row, {
+            commitOnBlur = true,
+            get = function() return row.ms and row.ms.label or "" end,
+            onCommit = function(text) row.ms.label = text end,
+        })
+
+        row.chips = {}
+        for i, alert in ipairs(ALERTS) do
+            row.chips[i] = skin:CreateChip(row, {
+                text = alert.text, tooltip = alert.tip,
+                onToggle = function() SetAlerts(row, row.chips[1].on, row.chips[2].on, row.chips[3].on) end,
+            })
+        end
+        row.all = skin:CreateButton(row, {
+            text = "All", height = 26, tooltip = "Turn on all three alerts",
+            onClick = function() SetAlerts(row, true, true, true) end,
+        })
+        row.none = skin:CreateButton(row, {
+            text = "None", height = 26, tooltip = "Turn off all three alerts",
+            onClick = function() SetAlerts(row, false, false, false) end,
+        })
+        row.delete = skin:CreateButton(row, {
+            icon = "cross", height = 26, iconSize = 10, tooltip = "Delete this milestone",
+            onClick = function()
+                list.FinishTyping()
+                for i, ms in ipairs(MK:GetMilestones(selectedMapID)) do
+                    if ms == row.ms then
+                        MK:RemoveMilestone(i, selectedMapID)
+                        break
+                    end
+                end
+                page:Refresh()
+            end,
+        })
+
+        function row.Sync()
+            local flags = ParseAlertFlags(row.ms.alertType)
+            row.enabled:SetOn(row.ms.enabled)
+            row.threshold:Sync()
+            row.label:Sync()
+            for i, alert in ipairs(ALERTS) do row.chips[i]:SetOn(flags[alert.key]) end
+        end
+
+        -- One line, or two when the window is narrow or the text is large.
+        function row.Layout(_, width)
+            local pad, gap = 10, 6
+            local percentWidth = row.percent:GetUnboundedStringWidth()
+            local alerts = row.all:GetWidth() + gap + row.none:GetWidth()
+            for _, chip in ipairs(row.chips) do alerts = alerts + chip:GetWidth() + gap end
+            local fixed = pad * 2 + row.enabled:GetWidth() + 8 + row.threshold:GetWidth() + 4 + percentWidth
+                + 10 + 8 + row.delete:GetWidth()
+            local oneLine = width - fixed - alerts - 10 >= 130
+            local line = math.max(row.threshold:GetHeight(), row.enabled:GetHeight(), 26)
+            local height = oneLine and (line + 14) or (line * 2 + 22)
+            local first = -(7 + line / 2)
+            local second = oneLine and first or -(15 + line * 1.5)
+
+            local function Place(frame, x, y)
+                frame:ClearAllPoints()
+                frame:SetPoint("LEFT", row, "TOPLEFT", x, y)
+                return x + frame:GetWidth()
+            end
+            local x = Place(row.enabled, pad, first) + 8
+            local indent = x
+            x = Place(row.threshold, x, first) + 4
+            row.percent:ClearAllPoints()
+            row.percent:SetPoint("LEFT", row, "TOPLEFT", x, first)
+            x = x + percentWidth + 10
+            row.label:SetWidth(width - fixed - (oneLine and (alerts + 10) or 0))
+            x = Place(row.label, x, first) + 10
+            if not oneLine then x = indent end
+            for _, chip in ipairs(row.chips) do x = Place(chip, x, second) + gap end
+            x = Place(row.all, x, second) + gap
+            Place(row.none, x, second)
+            row.delete:ClearAllPoints()
+            row.delete:SetPoint("RIGHT", row, "TOPRIGHT", -pad, first)
+            row:SetSize(width, height)
+            return height
+        end
+        return row
+    end
+
+    page:Add({
+        frame = f, rows = rows, gap = 10,
+        Refresh = function()
+            local milestones = MK:GetMilestones(selectedMapID)
+            for i, ms in ipairs(milestones) do
+                rows[i] = rows[i] or CreateRow()
+                rows[i].ms = ms
+                rows[i]:Sync()
+            end
+            for i, row in ipairs(rows) do row:SetShown(i <= #milestones) end
+            empty:SetShown(#milestones == 0)
+            empty:SetText(selectedMapID and "No milestones for this dungeon yet. Add one below."
+                or "No milestones yet. Add one below.")
+            list.count = #milestones
+        end,
+        Layout = function(_, width)
+            empty:SetWidth(width)
+            if (list.count or 0) == 0 then return empty:GetStringHeight() + 8 end
+            local y = 0
+            for i = 1, list.count do
+                rows[i]:ClearAllPoints()
+                rows[i]:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -y)
+                y = y + rows[i]:Layout(width) + 6
+            end
+            return y - 6
+        end,
+    })
+    return list
+end
+
+-- -------------------------------------------------------
+-- Pages
+-- -------------------------------------------------------
+local function BuildMilestonesPage(MK, page)
+    local skin = MK.skin
+    local list
+
+    local function DungeonName(mapID)
+        return mapID and (C_ChallengeMode.GetMapUIInfo(mapID) or "Dungeon " .. mapID) or "Global (all dungeons)"
+    end
+    local function SelectProfile(mapID)
+        list.FinishTyping()
+        MK.sessionManualDungeonOverride = true
+        contextReason = nil
+        selectedMapID = mapID
+        page:Refresh()
+    end
+
+    page:Section("Profile")
+    page:Control({
+        label = "Editing profile for",
+        controls = { function(f)
+            return skin:CreateDropdown(f, {
+                name = "MilestoneKeysProfileDropdown", width = 260,
+                text = function() return DungeonName(selectedMapID) end,
+                menu = function(menu)
+                    menu:Radio(DungeonName(nil), function() return selectedMapID == nil end,
+                        function() SelectProfile(nil) end)
+                    local ok, maps = pcall(function() return C_ChallengeMode.GetMapTable() end)
+                    if not ok or type(maps) ~= "table" then return end
+                    for _, mapID in ipairs(maps) do
+                        local name = C_ChallengeMode.GetMapUIInfo(mapID)
+                        if name then
+                            menu:Radio(name, function() return selectedMapID == mapID end,
+                                function() SelectProfile(mapID) end)
+                        end
+                    end
+                end,
+            })
+        end },
+    })
+    local context = page:Text(function()
+        return contextReason == "active_key" and "This is your current key."
+            or "This is the dungeon you are in."
+    end, "text")
+    context.hidden = function() return not contextReason end
+    local unused = page:Text("Per-dungeon profiles are off, so your keys use the Global list. "
+        .. "Turn them on under Behavior to use this one.")
+    unused.hidden = function() return not selectedMapID or MK.db.profile.options.perDungeonProfiles end
+
+    page:Section("Milestones", "Set the forces %, the name, and how each one alerts you.")
+    list = CreateMilestoneList(MK, page)
+
+    -- ── Add a milestone ─────────────────────────────────
+    local newThreshold, newLabel = 50, "My Milestone"
+    page:Section("Add milestone")
+    page:Slider({
+        label = "Forces", name = "MilestoneKeysNewThreshold", min = 1, max = 100, step = 1, input = true, suffix = "%",
+        get = function() return newThreshold end,
+        set = function(value) newThreshold = value end,
+    })
+    page:Control({
+        label = "Name",
+        controls = {
+            function(f)
+                return skin:CreateButton(f, {
+                    text = "Add milestone", name = "MilestoneKeysAddButton",
+                    onClick = function()
+                        list.FinishTyping()
+                        local label = newLabel
+                        if label == "" then label = string.format("%d%% Forces", newThreshold) end
+                        if MK:AddMilestone(newThreshold, label, "sound_chat", selectedMapID) then
+                            newLabel = "My Milestone"
+                            page:Refresh()
+                        else
+                            print("|cffF5B80E[MilestoneKeys]|r A milestone at |cff00FF96" .. newThreshold
+                                .. "%|r already exists.")
+                        end
+                    end,
+                })
+            end,
+            function(f)
+                return skin:CreateInput(f, {
+                    name = "MilestoneKeysNewLabel", width = 200,
+                    get = function() return newLabel end,
+                    onChange = function(text) newLabel = text end,
+                })
+            end,
+        },
+    })
+
+    MK_Predict_BuildUI(MK, page, function() return selectedMapID end, list.FinishTyping)
+end
+
+local function BuildAlertsPage(MK, page)
+    local profile = MK.db.profile
+
+    page:Section("Milestone alerts")
+    local sound = page:Choice({
+        label = "Alert sound", name = "MilestoneKeysSoundDropdown", width = 170,
+        options = {
+            { value = "alarm",   label = "Alarm Horn" },
+            { value = "gong",    label = "Gong" },
+            { value = "levelup", label = "Level Up" },
+        },
+        get = function() return profile.alertSound or "alarm" end,
+        set = function(value) profile.alertSound = value end,
+    })
+    local play = MK.skin:CreateButton(sound.frame, {
+        text = "Play", tooltip = "Hear this sound",
+        onClick = function() MK_PlaySound(profile.alertSound or "alarm") end,
+    })
+    sound.controls[2] = play
+    page:Switch({
+        label = "Chat output", help = "Print a message to chat when a milestone is crossed.",
+        get = function() return profile.chatOutput end,
+        set = function(on) profile.chatOutput = on end,
+    })
+    page:Switch({
+        label = "On-screen frame alerts", help = "Show a large banner on screen when a milestone is crossed.",
+        get = function() return profile.frameAlerts end,
+        set = function(on) profile.frameAlerts = on end,
+    })
+    page:Choice({
+        label = "Forces display", help = "How forces are shown in alerts and tooltips.",
+        name = "MilestoneKeysForcesDropdown", width = 200,
+        options = {
+            { value = "pct_0",   label = "Percentage (85%)" },
+            { value = "pct_1",   label = "Percentage (84.9%)" },
+            { value = "pct_2",   label = "Percentage (84.94%)" },
+            { value = "nominal", label = "Nominal (382/450)" },
+        },
+        get = function() return profile.options.forcesDisplayMode or "pct_0" end,
+        set = function(value) profile.options.forcesDisplayMode = value end,
+    })
+
+    page:Section("Keystone reroll")
+    page:Switch({
+        label = "Keystone reroll reminder",
+        help = "After a timed run on someone else's key, remind you to reroll your own key at Lindormi "
+            .. "if the completed level was at or above yours.",
+        get = function() return profile.rerollReminder.enabled end,
+        set = function(on) profile.rerollReminder.enabled = on end,
+    })
+    page:Switch({
+        label = "Play sound", help = "Play the alert sound with the reroll reminder.",
+        get = function() return profile.rerollReminder.sound end,
+        set = function(on) profile.rerollReminder.sound = on end,
+        disabled = function() return not profile.rerollReminder.enabled end,
+    })
+end
+
+local function BuildHudPage(MK, page)
+    local profile = MK.db.profile
+
+    page:Section("Milestone HUD")
+    page:Switch({
+        label = "Show milestone HUD during keys",
+        help = "A tracker that lists your milestones and marks the ones you have reached.",
+        get = function() return profile.options.showHUD end,
+        set = function(on) profile.options.showHUD = on end,
+    })
+    page:Switch({
+        label = "Lock HUD position",
+        help = "Stops the HUD being dragged by accident. When locked, clicks pass through it.",
+        get = function() return profile.hudLocked or false end,
+        set = function(on)
+            profile.hudLocked = on
+            MK_HUD_SetLocked(on)
+        end,
+    })
+    page:Slider({
+        label = "HUD opacity", name = "MilestoneKeysHudOpacity",
+        min = 0.1, max = 1, step = 0.05, format = Percent,
+        get = function() return profile.hudFrameAlpha or 0.8 end,
+        set = function(value)
+            profile.hudFrameAlpha = value
+            MK_HUD_SetAlpha(value)
+        end,
+    })
+    local function PreviewText() return MK_HUD_IsPreview() and "Hide HUD preview" or "Preview HUD" end
+    local preview = page:Buttons({ {
+        text = PreviewText(), tooltip = "Preview HUD",
+        tooltipBody = "Show or hide the HUD outside of a key, so you can move it and see how it looks.",
+        onClick = function()
+            MK_HUD_TogglePreview()
+            page:Refresh()
+        end,
+    } })
+    preview.Refresh = function() preview.buttons[1]:SetText(PreviewText()) end
+end
+
+local function BuildBehaviorPage(MK, page)
+    local options = MK.db.profile.options
+
+    page:Section("Behavior")
+    page:Switch({
+        label = "Per-dungeon profiles",
+        help = "During a run, use that dungeon's own milestones from the Milestones page. "
+            .. "Dungeons without any use the Global list.",
+        get = function() return options.perDungeonProfiles end,
+        set = function(on) options.perDungeonProfiles = on end,
+    })
+    page:Switch({
+        label = "Broadcast milestones to party",
+        help = "Party members who also use MilestoneKeys with this on see it in chat when you cross a milestone, "
+            .. "and you see theirs.",
+        get = function() return options.partySync end,
+        set = function(on) options.partySync = on end,
+    })
+    page:Switch({
+        label = "MDT predictive pull alerts",
+        help = "Warn in chat when the next MDT pull will push you past a milestone. Requires MDT.",
+        get = function() return options.predictiveAlerts end,
+        set = function(on) options.predictiveAlerts = on end,
+    })
+    page:Switch({
+        label = "Show minimap button",
+        get = function() return options.minimapEnabled end,
+        set = function(on)
+            options.minimapEnabled = on
+            MK.db.profile.minimapPos.hide = not on   -- LibDBIcon reads this at login
+            if MK._dbicon then
+                if on then MK._dbicon:Show("MilestoneKeys") else MK._dbicon:Hide("MilestoneKeys") end
+            end
+        end,
+    })
+end
+
+local function BuildAppearancePage(MK, page)
+    local profile = MK.db.profile
+
+    page:ThemePicker()
+    page:Section("Opacity")
+    page:Slider({
+        label = "Alert banner opacity", name = "MilestoneKeysAlertOpacity",
+        min = 0.2, max = 1, step = 0.05, format = Percent,
+        get = function() return profile.alertFrameAlpha or 1 end,
+        set = function(value)
+            profile.alertFrameAlpha = value
+            MK_SetAlertAlpha(value)
+        end,
+    })
+    page:Slider({
+        label = "Options window opacity", help = "Text and buttons stay fully visible.",
+        name = "MilestoneKeysPanelOpacity", min = 0.3, max = 1, step = 0.05, format = Percent,
+        get = function() return profile.options.panelOpacity or 1 end,
+        set = function(value)
+            profile.options.panelOpacity = value
+            Panel:SetPanelAlpha(value)
+        end,
+    })
 end
 
 local function BuildPanel(MK)
-    local selectedMapID    = nil   -- nil = global profile
-    local RebuildList      = nil   -- forward declaration
-    local refreshMDTRoutes = nil   -- forward declaration
-
-    -- Tracked so RebuildList can hide stale native close buttons.
-    local activeCloseBtns = {}
-
-    -- ── Outer frame ─────────────────────────────────────
-    local frame = AG:Create("Frame")
-    frame:SetTitle("MilestoneKeys  |cffF5B80Ev1.1|r")
-    frame:SetStatusText("Set force % milestones for Mythic+ runs")
-    frame:SetWidth(820)
-    frame:SetHeight(620)
-    frame:SetLayout("Fill")
-
-    -- Off-screen safety: clear saved position if the frame would land off-screen.
-    local uiState = MK.db.profile.uiState
-    if uiState.left and uiState.top then
-        local screenW = GetScreenWidth()
-        local screenH = GetScreenHeight()
-        local fw = uiState.width  or 820
-        local fh = uiState.height or 620
-        if uiState.left > screenW or uiState.top > screenH
-           or uiState.left + fw < 0 or uiState.top - fh > screenH then
-            uiState.left, uiState.top = nil, nil
-        end
+    local function Build(builder)
+        return function(page) builder(MK, page) end
     end
-    frame:SetStatusTable(uiState)
-
-    -- Minimum size guard (SetResizeBounds is the modern API; fall back to SetMinResize).
-    if frame.frame.SetResizeBounds then
-        frame.frame:SetResizeBounds(700, 450)
-    elseif frame.frame.SetMinResize then
-        frame.frame:SetMinResize(700, 450)
-    end
-
-    ApplyPanelOpacity(frame, MK.db.profile.options.panelOpacity or 1.0)
-
-    -- Single scrollable container holding all sections.
-    local outerScroll = AG:Create("ScrollFrame")
-    outerScroll:SetFullWidth(true)
-    outerScroll:SetFullHeight(true)
-    outerScroll:SetLayout("Flow")
-    frame:AddChild(outerScroll)
-
-    -- ====================================================
-    -- SECTION: Dungeon profile selector
-    -- ====================================================
-    local profileSep = AG:Create("Heading")
-    profileSep:SetFullWidth(true)
-    profileSep:SetText("Profile")
-    outerScroll:AddChild(profileSep)
-
-    -- Auto-select the dungeon the player is currently in (unless overridden this session).
-    local autoMapID, autoReason = nil, nil
-    if not MK.sessionManualDungeonOverride then
-        autoMapID, autoReason = MK:GetCurrentDungeonContext()
-    end
-
-    local initialDropVal = "global"
-    if autoMapID then
-        initialDropVal = tostring(autoMapID)
-        selectedMapID  = autoMapID
-    end
-
-    local function GetContextText(reason)
-        if reason == "active_key" then
-            return "|cFF40FF40* Current key|r"
-        elseif reason == "in_instance" then
-            return "|cFFFFCC40* Current dungeon|r"
-        end
-        return ""
-    end
-
-    local profileRow = AG:Create("SimpleGroup")
-    profileRow:SetFullWidth(true)
-    profileRow:SetLayout("Flow")
-    outerScroll:AddChild(profileRow)
-
-    local dungeonDrop = AG:Create("Dropdown")
-    dungeonDrop:SetLabel("Editing profile for")
-    dungeonDrop:SetWidth(280)
-
-    local contextLabel = AG:Create("Label")
-    contextLabel:SetWidth(160)
-    contextLabel:SetText(GetContextText(autoReason))
-
-    local function BuildDungeonList()
-        local list  = { global = "|cffFFFFFFGlobal (all dungeons)|r" }
-        local order = { "global" }
-        local ok, mapTable = pcall(function() return C_ChallengeMode.GetMapTable() end)
-        if ok and type(mapTable) == "table" then
-            for _, mapID in ipairs(mapTable) do
-                local name = C_ChallengeMode.GetMapUIInfo(mapID)
-                if name then
-                    local key = tostring(mapID)
-                    list[key] = name
-                    table.insert(order, key)
-                end
-            end
-        end
-        return list, order
-    end
-
-    local dList, dOrder = BuildDungeonList()
-    dungeonDrop:SetList(dList, dOrder)
-    dungeonDrop:SetValue(initialDropVal)
-    dungeonDrop:SetCallback("OnValueChanged", function(_, _, val)
-        MK.sessionManualDungeonOverride = true
-        contextLabel:SetText("")
-        selectedMapID = (val == "global") and nil or tonumber(val)
-        if RebuildList then RebuildList() end
-        if refreshMDTRoutes then refreshMDTRoutes() end
-    end)
-    profileRow:AddChild(dungeonDrop)
-    profileRow:AddChild(contextLabel)
-
-    -- ====================================================
-    -- SECTION: Milestones list
-    -- ====================================================
-    local headerLabel = AG:Create("Label")
-    headerLabel:SetText("|cffF5B80EMilestones|r")
-    headerLabel:SetFullWidth(true)
-    headerLabel:SetFontObject(GameFontNormalLarge)
-    outerScroll:AddChild(headerLabel)
-
-    local sep1 = AG:Create("Heading")
-    sep1:SetFullWidth(true)
-    sep1:SetText("")
-    outerScroll:AddChild(sep1)
-
-    -- Column headers aligned to the milestone row controls below
-    local hdrRow = AG:Create("SimpleGroup")
-    hdrRow:SetFullWidth(true)
-    hdrRow:SetLayout("Flow")
-    local function MkHdr(text, w)
-        local l = AG:Create("Label")
-        l:SetText("|cffF5B80E" .. text .. "|r")
-        l:SetFontObject(GameFontNormalSmall)
-        l:SetWidth(w)
-        return l
-    end
-    hdrRow:AddChild(MkHdr("On",       28))
-    hdrRow:AddChild(MkHdr("Forces %", 50))
-    hdrRow:AddChild(MkHdr("Label",   110))
-    hdrRow:AddChild(MkHdr("Alerts",  200))
-    outerScroll:AddChild(hdrRow)
-
-    local scrollFrame = AG:Create("ScrollFrame")
-    scrollFrame:SetFullWidth(true)
-    scrollFrame:SetHeight(180)
-    scrollFrame:SetLayout("Flow")
-    outerScroll:AddChild(scrollFrame)
-
-    RebuildList = function()
-        -- Hide stale native close buttons before AceGUI releases the rows.
-        for _, btn in ipairs(activeCloseBtns) do
-            btn:Hide()
-        end
-        wipe(activeCloseBtns)
-
-        scrollFrame:ReleaseChildren()
-        local milestones = MK:GetMilestones(selectedMapID)
-
-        if #milestones == 0 then
-            local empty = AG:Create("Label")
-            if selectedMapID then
-                empty:SetText("|cff888888No milestones for this dungeon yet. Add one below.|r")
-            else
-                empty:SetText("|cff888888No milestones yet. Add one below.|r")
-            end
-            empty:SetFullWidth(true)
-            scrollFrame:AddChild(empty)
-            return
-        end
-
-        for i, ms in ipairs(milestones) do
-            -- Row container
-            local row = AG:Create("SimpleGroup")
-            row:SetFullWidth(true)
-            row:SetLayout("Flow")
-
-            -- ── Enabled checkbox ─────────────────────
-            local chk = AG:Create("CheckBox")
-            chk:SetLabel("")
-            chk:SetValue(ms.enabled)
-            chk:SetWidth(28)
-            chk:SetCallback("OnValueChanged", function(_, _, val)
-                MK:UpdateMilestone(i, "enabled", val, selectedMapID)
-            end)
-            row:AddChild(chk)
-
-            -- ── Threshold edit box ────────────────────
-            local pctBox = AG:Create("EditBox")
-            pctBox:SetLabel("")
-            pctBox:SetText(tostring(ms.threshold))
-            pctBox:SetWidth(50)
-            pctBox:SetCallback("OnEnterPressed", function(_, _, val)
-                local num = math.floor(tonumber(val) or 0)
-                if num >= 1 and num <= 100 then
-                    local list = MK:GetMilestones(selectedMapID)
-                    local duplicate = false
-                    for j, other in ipairs(list) do
-                        if j ~= i and other.threshold == num then
-                            duplicate = true
-                            break
-                        end
-                    end
-                    if not duplicate then
-                        MK:UpdateMilestone(i, "threshold", num, selectedMapID)
-                        MK:SortMilestones(selectedMapID)
-                    end
-                end
-                RebuildList()
-            end)
-            row:AddChild(pctBox)
-
-            -- ── Label edit box ────────────────────────
-            local labelBox = AG:Create("EditBox")
-            labelBox:SetLabel("")
-            labelBox:SetText(ms.label)
-            labelBox:SetWidth(110)
-            labelBox:SetCallback("OnEnterPressed", function(_, _, val)
-                MK:UpdateMilestone(i, "label", val, selectedMapID)
-                labelBox:ClearFocus()
-            end)
-            row:AddChild(labelBox)
-
-            -- ── Per-output checkboxes + All / None ────
-            local flags = ParseAlertFlags(ms.alertType)
-
-            local sndChk = AG:Create("CheckBox")
-            sndChk:SetLabel("Sound")
-            sndChk:SetWidth(70)
-            sndChk:SetValue(flags.sound)
-            sndChk:SetCallback("OnValueChanged", function(_, _, val)
-                flags.sound = val
-                MK:UpdateMilestone(i, "alertType", FlagsToAlertType(flags), selectedMapID)
-            end)
-            row:AddChild(sndChk)
-
-            local chatChk = AG:Create("CheckBox")
-            chatChk:SetLabel("Chat")
-            chatChk:SetWidth(65)
-            chatChk:SetValue(flags.chat)
-            chatChk:SetCallback("OnValueChanged", function(_, _, val)
-                flags.chat = val
-                MK:UpdateMilestone(i, "alertType", FlagsToAlertType(flags), selectedMapID)
-            end)
-            row:AddChild(chatChk)
-
-            local frmChk = AG:Create("CheckBox")
-            frmChk:SetLabel("Frame")
-            frmChk:SetWidth(70)
-            frmChk:SetValue(flags.frame)
-            frmChk:SetCallback("OnValueChanged", function(_, _, val)
-                flags.frame = val
-                MK:UpdateMilestone(i, "alertType", FlagsToAlertType(flags), selectedMapID)
-            end)
-            row:AddChild(frmChk)
-
-            local allBtn = AG:Create("Button")
-            allBtn:SetText("All")
-            allBtn:SetWidth(50)
-            allBtn:SetCallback("OnClick", function()
-                flags.sound = true; flags.chat = true; flags.frame = true
-                sndChk:SetValue(true); chatChk:SetValue(true); frmChk:SetValue(true)
-                MK:UpdateMilestone(i, "alertType", FlagsToAlertType(flags), selectedMapID)
-            end)
-            row:AddChild(allBtn)
-
-            local noneBtn = AG:Create("Button")
-            noneBtn:SetText("None")
-            noneBtn:SetWidth(70)
-            noneBtn:SetCallback("OnClick", function()
-                flags.sound = false; flags.chat = false; flags.frame = false
-                sndChk:SetValue(false); chatChk:SetValue(false); frmChk:SetValue(false)
-                MK:UpdateMilestone(i, "alertType", FlagsToAlertType(flags), selectedMapID)
-            end)
-            row:AddChild(noneBtn)
-
-            scrollFrame:AddChild(row)
-
-            -- ── Delete: native UIPanelCloseButton ─────
-            -- Parented to row.frame so it scrolls with the list.
-            -- Hidden at the top of each RebuildList to avoid stale copies
-            -- persisting on pooled AceGUI frames.
-            local delBtn = CreateFrame("Button", nil, row.frame, "UIPanelCloseButton")
-            delBtn:SetSize(24, 24)
-            delBtn:SetPoint("RIGHT", row.frame, "RIGHT", -2, 0)
-            delBtn:SetScript("OnClick", function()
-                delBtn:Hide()
-                MK:RemoveMilestone(i, selectedMapID)
-                RebuildList()
-            end)
-            table.insert(activeCloseBtns, delBtn)
-        end
-    end
-
-    -- ====================================================
-    -- SECTION: Add new milestone
-    -- ====================================================
-    local sep2 = AG:Create("Heading")
-    sep2:SetFullWidth(true)
-    sep2:SetText("Add Milestone")
-    outerScroll:AddChild(sep2)
-
-    local newThreshold = 50
-    local sliderLabel  = AG:Create("Label")
-    sliderLabel:SetText(string.format("Threshold: |cff00FF96%d%%|r", newThreshold))
-    sliderLabel:SetWidth(160)
-    outerScroll:AddChild(sliderLabel)
-
-    local slider = AG:Create("Slider")
-    slider:SetSliderValues(1, 100, 1)
-    slider:SetValue(newThreshold)
-    slider:SetLabel("Force %")
-    slider:SetWidth(200)
-    slider:SetCallback("OnValueChanged", function(_, _, val)
-        newThreshold = val
-        sliderLabel:SetText(string.format("Threshold: |cff00FF96%d%%|r", val))
-    end)
-    outerScroll:AddChild(slider)
-
-    local newLabelBox = AG:Create("EditBox")
-    newLabelBox:SetLabel("Label")
-    newLabelBox:SetWidth(200)
-    newLabelBox:SetText("My Milestone")
-    outerScroll:AddChild(newLabelBox)
-
-    local addBtn = AG:Create("Button")
-    addBtn:SetText("Add Milestone")
-    addBtn:SetWidth(130)
-    addBtn:SetCallback("OnClick", function()
-        local lbl = newLabelBox:GetText()
-        if lbl == "" then lbl = string.format("%d%% Forces", newThreshold) end
-        if MK:AddMilestone(newThreshold, lbl, "sound_chat", selectedMapID) then
-            newLabelBox:SetText("My Milestone")
-            RebuildList()
-        else
-            print("|cffF5B80E[MilestoneKeys]|r A milestone at |cff00FF96" .. newThreshold .. "%%|r already exists.")
-        end
-    end)
-    outerScroll:AddChild(addBtn)
-
-    -- ====================================================
-    -- SECTION: Settings
-    -- ====================================================
-    local sep3 = AG:Create("Heading")
-    sep3:SetFullWidth(true)
-    sep3:SetText("Settings")
-    outerScroll:AddChild(sep3)
-
-    -- ── A. Alerts ────────────────────────────────────────
-    local alertsGroup = AG:Create("InlineGroup")
-    alertsGroup:SetTitle("Alerts")
-    alertsGroup:SetFullWidth(true)
-    alertsGroup:SetLayout("Flow")
-    outerScroll:AddChild(alertsGroup)
-
-    -- Sound: single dropdown + Play button
-    local soundRow = AG:Create("SimpleGroup")
-    soundRow:SetLayout("Flow")
-    soundRow:SetFullWidth(true)
-    alertsGroup:AddChild(soundRow)
-
-    local soundDrop = AG:Create("Dropdown")
-    soundDrop:SetLabel("Alert sound")
-    soundDrop:SetWidth(180)
-    soundDrop:SetList(
-        { alarm = "Alarm Horn", gong = "Gong", levelup = "Level Up" },
-        { "alarm", "gong", "levelup" }
-    )
-    soundDrop:SetValue(MK.db.profile.alertSound or "alarm")
-    soundDrop:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.alertSound = val
-    end)
-    soundRow:AddChild(soundDrop)
-
-    local soundPlayBtn = AG:Create("Button")
-    soundPlayBtn:SetText("Play")
-    soundPlayBtn:SetWidth(60)
-    soundPlayBtn:SetCallback("OnClick", function()
-        MK_PlaySound(MK.db.profile.alertSound or "alarm")
-    end)
-    soundRow:AddChild(soundPlayBtn)
-
-    local chatChk = AG:Create("CheckBox")
-    chatChk:SetLabel("Chat output")
-    chatChk:SetValue(MK.db.profile.chatOutput)
-    chatChk:SetWidth(160)
-    chatChk:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.chatOutput = val
-    end)
-    alertsGroup:AddChild(chatChk)
-    AddTooltip(chatChk, "Chat Output", "Print a message to chat when a milestone is crossed.")
-
-    local frameChk = AG:Create("CheckBox")
-    frameChk:SetLabel("On-screen frame alerts")
-    frameChk:SetValue(MK.db.profile.frameAlerts)
-    frameChk:SetWidth(200)
-    frameChk:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.frameAlerts = val
-    end)
-    alertsGroup:AddChild(frameChk)
-    AddTooltip(frameChk, "On-Screen Frame Alerts", "Show a large banner on screen when a milestone is crossed.")
-
-    local displayDrop = AG:Create("Dropdown")
-    displayDrop:SetLabel("Forces display")
-    displayDrop:SetWidth(240)
-    displayDrop:SetList(
-        {
-            ["pct_0"]   = "Percentage  (85%)",
-            ["pct_1"]   = "Percentage  (84.9%)",
-            ["pct_2"]   = "Percentage  (84.94%)",
-            ["nominal"] = "Nominal  (382/450)",
+    return MK.skin:CreateWindow({
+        name = "MilestoneKeysOptions", addon = "MilestoneKeys", title = "MilestoneKeys",
+        width = WIDTH, height = HEIGHT, minWidth = MIN_WIDTH, minHeight = MIN_HEIGHT,
+        alpha = function() return MK.db.profile.options.panelOpacity or 1 end,
+        onMoved = function() SavePlacement(MK) end,
+        hint = "Changes save as you make them.",
+        buttons = {
+            {
+                text = "Test alert", tooltip = "Test alert", tooltipBody = "Same as /mk test.",
+                onClick = function()
+                    local kLevel = MK:GetKeystoneLevel()
+                    MK_TriggerAlert(
+                        { label = "Test Milestone", alertType = "sound_chat_frame" },
+                        42.7,
+                        kLevel > 0 and kLevel or 10
+                    )
+                end,
+            },
+            {
+                text = "Reset window", tooltip = "Reset window",
+                tooltipBody = "Put this window back to its default size and position.",
+                onClick = function()
+                    wipe(MK.db.profile.uiState)
+                    ApplyPlacement(MK)
+                end,
+            },
         },
-        { "pct_0", "pct_1", "pct_2", "nominal" }
-    )
-    displayDrop:SetValue(MK.db.profile.options.forcesDisplayMode or "pct_0")
-    displayDrop:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.options.forcesDisplayMode = val
-    end)
-    alertsGroup:AddChild(displayDrop)
-    AddTooltip(displayDrop, "Forces Display",
-        "How forces are shown in alerts and tooltips.\nNominal: raw count (e.g. 382/450). Percentage: e.g. 84.9%.")
-
-    -- ── B. HUD ───────────────────────────────────────────
-    local hudGroup = AG:Create("InlineGroup")
-    hudGroup:SetTitle("HUD")
-    hudGroup:SetFullWidth(true)
-    hudGroup:SetLayout("Flow")
-    outerScroll:AddChild(hudGroup)
-
-    local hudChk = AG:Create("CheckBox")
-    hudChk:SetLabel("Show milestone HUD during keys")
-    hudChk:SetValue(MK.db.profile.options.showHUD)
-    hudChk:SetFullWidth(true)
-    hudChk:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.options.showHUD = val
-    end)
-    hudGroup:AddChild(hudChk)
-    AddTooltip(hudChk, "Milestone HUD",
-        "Show a persistent tracker frame during Mythic+ runs\nlisting all milestones and their completion status.")
-
-    local hudLockChk = AG:Create("CheckBox")
-    hudLockChk:SetLabel("Lock HUD position")
-    hudLockChk:SetValue(MK.db.profile.hudLocked or false)
-    hudLockChk:SetWidth(180)
-    hudLockChk:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.hudLocked = val
-        MK_HUD_SetLocked(val)
-    end)
-    hudGroup:AddChild(hudLockChk)
-    AddTooltip(hudLockChk, "Lock HUD Position",
-        "Prevent the HUD from being accidentally dragged.\nWhen locked the frame is click-through.")
-
-    local hudAlphaSlider = AG:Create("Slider")
-    hudAlphaSlider:SetLabel("HUD opacity")
-    hudAlphaSlider:SetSliderValues(0.1, 1.0, 0.05)
-    hudAlphaSlider:SetValue(MK.db.profile.hudFrameAlpha or 0.8)
-    hudAlphaSlider:SetWidth(200)
-    hudAlphaSlider:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.hudFrameAlpha = val
-        MK_HUD_SetAlpha(val)
-    end)
-    hudGroup:AddChild(hudAlphaSlider)
-    AddTooltip(hudAlphaSlider, "HUD Opacity",
-        "Transparency of the in-run milestone tracker backdrop.\n0.1 = nearly invisible  •  1.0 = fully opaque black.")
-
-    local hudPreviewBtn = AG:Create("Button")
-    hudPreviewBtn:SetText(MK_HUD_IsPreview() and "Hide HUD Preview" or "Preview HUD")
-    hudPreviewBtn:SetWidth(160)
-    hudPreviewBtn:SetCallback("OnClick", function()
-        MK_HUD_TogglePreview()
-        hudPreviewBtn:SetText(MK_HUD_IsPreview() and "Hide HUD Preview" or "Preview HUD")
-    end)
-    hudGroup:AddChild(hudPreviewBtn)
-    AddTooltip(hudPreviewBtn, "Preview HUD",
-        "Show or hide the milestone HUD outside of a key\nso you can reposition and inspect it.")
-
-    -- ── C. Appearance ─────────────────────────────────────
-    local appearGroup = AG:Create("InlineGroup")
-    appearGroup:SetTitle("Appearance")
-    appearGroup:SetFullWidth(true)
-    appearGroup:SetLayout("Flow")
-    outerScroll:AddChild(appearGroup)
-
-    local alphaSlider = AG:Create("Slider")
-    alphaSlider:SetLabel("Alert frame opacity")
-    alphaSlider:SetSliderValues(0.2, 1.0, 0.05)
-    alphaSlider:SetValue(MK.db.profile.alertFrameAlpha or 1.0)
-    alphaSlider:SetWidth(200)
-    alphaSlider:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.alertFrameAlpha = val
-        local af = MK_GetAlertFrame()
-        if af then af:SetBackdropColor(0, 0, 0, val) end
-    end)
-    appearGroup:AddChild(alphaSlider)
-    AddTooltip(alphaSlider, "Alert Frame Opacity",
-        "Transparency of the on-screen alert banner backdrop.\n0.2 = nearly invisible  •  1.0 = fully opaque black.")
-
-    local panelOpacitySlider = AG:Create("Slider")
-    panelOpacitySlider:SetLabel("Options panel opacity")
-    panelOpacitySlider:SetSliderValues(0.30, 1.00, 0.05)
-    panelOpacitySlider:SetValue(MK.db.profile.options.panelOpacity or 1.0)
-    panelOpacitySlider:SetWidth(200)
-    panelOpacitySlider:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.options.panelOpacity = val
-        ApplyPanelOpacity(frame, val)
-    end)
-    appearGroup:AddChild(panelOpacitySlider)
-    AddTooltip(panelOpacitySlider, "Options Panel Opacity",
-        "Sets the background opacity of this options panel.\nText and buttons remain fully visible.")
-
-    -- ── D. Behavior ───────────────────────────────────────
-    local behaviorGroup = AG:Create("InlineGroup")
-    behaviorGroup:SetTitle("Behavior")
-    behaviorGroup:SetFullWidth(true)
-    behaviorGroup:SetLayout("Flow")
-    outerScroll:AddChild(behaviorGroup)
-
-    local perDungeonChk = AG:Create("CheckBox")
-    perDungeonChk:SetLabel("Per-dungeon profiles (uses above profile during run)")
-    perDungeonChk:SetValue(MK.db.profile.options.perDungeonProfiles)
-    perDungeonChk:SetFullWidth(true)
-    perDungeonChk:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.options.perDungeonProfiles = val
-    end)
-    behaviorGroup:AddChild(perDungeonChk)
-    AddTooltip(perDungeonChk, "Per-Dungeon Profiles",
-        "Store a separate milestone set for each dungeon.\nThe profile selected above is used during that dungeon's run.")
-
-    local syncChk = AG:Create("CheckBox")
-    syncChk:SetLabel("Broadcast milestones to party")
-    syncChk:SetValue(MK.db.profile.options.partySync)
-    syncChk:SetWidth(240)
-    syncChk:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.options.partySync = val
-    end)
-    behaviorGroup:AddChild(syncChk)
-    AddTooltip(syncChk, "Party Sync",
-        "Send a party chat message via MKSYNV1 prefix\nwhen you cross a milestone threshold.")
-
-    local predictChk = AG:Create("CheckBox")
-    predictChk:SetLabel("MDT predictive pull alerts")
-    predictChk:SetValue(MK.db.profile.options.predictiveAlerts)
-    predictChk:SetWidth(220)
-    predictChk:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.options.predictiveAlerts = val
-    end)
-    behaviorGroup:AddChild(predictChk)
-    AddTooltip(predictChk, "MDT Predictive Alerts",
-        "Warn in chat when the next MDT pull will push you\npast a milestone threshold. Requires MDT.")
-
-    local minimapChk = AG:Create("CheckBox")
-    minimapChk:SetLabel("Show minimap button")
-    minimapChk:SetValue(MK.db.profile.options.minimapEnabled)
-    minimapChk:SetWidth(200)
-    minimapChk:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.options.minimapEnabled = val
-        if MK._dbicon then
-            if val then
-                MK._dbicon:Show("MilestoneKeys")
-            else
-                MK._dbicon:Hide("MilestoneKeys")
-            end
-        end
-    end)
-    behaviorGroup:AddChild(minimapChk)
-    AddTooltip(minimapChk, "Minimap Button", "Toggle the MilestoneKeys icon on the minimap.")
-
-    local rerollSoundChk  -- forward-declared so rerollChk's callback can reference it
-
-    local rerollChk = AG:Create("CheckBox")
-    rerollChk:SetLabel("Keystone reroll reminder")
-    rerollChk:SetFullWidth(true)
-    rerollChk:SetValue(MK.db.profile.rerollReminder.enabled)
-    rerollChk:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.rerollReminder.enabled = val
-        rerollSoundChk:SetDisabled(not val)
-    end)
-    behaviorGroup:AddChild(rerollChk)
-    AddTooltip(rerollChk, "Keystone Reroll Reminder",
-        "After a timed run on someone else's key, remind you to reroll your own key at Lindormi if the completed level was at or above yours.")
-
-    rerollSoundChk = AG:Create("CheckBox")
-    rerollSoundChk:SetLabel("Play sound")
-    rerollSoundChk:SetWidth(160)
-    rerollSoundChk:SetValue(MK.db.profile.rerollReminder.sound)
-    rerollSoundChk:SetDisabled(not MK.db.profile.rerollReminder.enabled)
-    rerollSoundChk:SetCallback("OnValueChanged", function(_, _, val)
-        MK.db.profile.rerollReminder.sound = val
-    end)
-    behaviorGroup:AddChild(rerollSoundChk)
-    AddTooltip(rerollSoundChk, "Play Sound", "Play the selected alert sound when the reroll reminder fires.")
-
-    -- ── Bottom row (outside groups) ───────────────────────
-    local sep4 = AG:Create("Heading")
-    sep4:SetFullWidth(true)
-    sep4:SetText("")
-    outerScroll:AddChild(sep4)
-
-    local testBtn = AG:Create("Button")
-    testBtn:SetText("Test Alert  (/mk test)")
-    testBtn:SetWidth(180)
-    testBtn:SetCallback("OnClick", function()
-        local kLevel = MK:GetKeystoneLevel()
-        MK_TriggerAlert(
-            { label = "Test Milestone", alertType = "sound_chat_frame" },
-            42.7,
-            kLevel > 0 and kLevel or 10
-        )
-    end)
-    outerScroll:AddChild(testBtn)
-
-    local resetWinBtn = AG:Create("Button")
-    resetWinBtn:SetText("Reset window")
-    resetWinBtn:SetWidth(140)
-    resetWinBtn:SetCallback("OnClick", function()
-        wipe(MK.db.profile.uiState)
-        C_Timer.After(0, function()
-            if Panel then
-                AG:Release(Panel)
-                Panel = nil
-            end
-            Panel = BuildPanel(MK)
-        end)
-    end)
-    outerScroll:AddChild(resetWinBtn)
-    AddTooltip(resetWinBtn, "Reset Window",
-        "Reset the options panel to its default size and position.")
-
-    -- ====================================================
-    -- SECTION: MDT Route Import  (Predict.lua)
-    -- ====================================================
-    refreshMDTRoutes = MK_Predict_BuildUI(MK, outerScroll, function() return selectedMapID end, function() RebuildList() end)
-
-    -- ── Close cleans up reference ──────────────────────
-    frame:SetCallback("OnClose", function(widget)
-        for _, btn in ipairs(activeCloseBtns) do
-            btn:Hide()
-        end
-        wipe(activeCloseBtns)
-        AG:Release(widget)
-        Panel = nil
-    end)
-
-    RebuildList()
-
-    return frame
+        pages = {
+            { title = "Milestones", build = Build(BuildMilestonesPage) },
+            { title = "Alerts",     build = Build(BuildAlertsPage) },
+            { title = "HUD",        build = Build(BuildHudPage) },
+            { title = "Behavior",   build = Build(BuildBehaviorPage) },
+            { title = "Appearance", build = Build(BuildAppearancePage) },
+        },
+    })
 end
 
 -- -------------------------------------------------------
--- Toggle
+-- Toggle and refresh
 -- -------------------------------------------------------
 function MK_UI_Toggle(MK)
-    if Panel then
-        AG:Release(Panel)
-        Panel = nil
-    else
-        Panel = BuildPanel(MK)
+    if Panel and Panel:IsShown() then
+        Panel:Hide()
+        return
     end
+    Panel = Panel or BuildPanel(MK)
+    ApplyPlacement(MK)
+    -- Start on the dungeon the player is in, unless they picked a profile this session.
+    selectedMapID, contextReason = nil, nil
+    if not MK.sessionManualDungeonOverride then
+        selectedMapID, contextReason = MK:GetCurrentDungeonContext()
+    end
+    Panel:Show()
+end
+
+-- Re-reads the open page after settings change elsewhere (the minimap menu).
+function MK_UI_Refresh()
+    if Panel and Panel:IsShown() then Panel:Refresh() end
 end

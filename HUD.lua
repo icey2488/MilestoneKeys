@@ -6,14 +6,13 @@
 -- ============================================================
 
 local HudFrame     = nil
-local HudRows      = {}   -- { frame, label, strike, flashGroup, originalIndex }
+local HudRows      = {}   -- pooled: { frame, ring, badge, label, strike, flashGroup, originalIndex, reached }
+local HudCount     = 0    -- rows in use
 local HudMK        = nil
 local IsPreviewMode = false
 
-local ROW_HEIGHT    = 20
-local HEADER_HEIGHT = 26
-local PADDING       = 4
-local SIDE_PAD      = 12
+local WIDTH    = 280
+local PADDING  = 12
 
 local function SaveHudPos(profile)
     local point, _, _, x, y = HudFrame:GetPoint(1)
@@ -30,68 +29,91 @@ local function ApplyHudPos(profile)
     end
 end
 
-local function RebuildHudRows()
-    for _, row in ipairs(HudRows) do
-        row.frame:Hide()
-    end
-    HudRows = {}
+-- A reached milestone gets a check, muted text and a line through it.
+local function PaintRow(row)
+    row.badge:SetShown(row.reached)
+    row.ring:SetShown(not row.reached)
+    row.strike:SetShown(row.reached)
+    row.label:SetToken(row.reached and "textMuted" or "text")
+end
 
-    local milestones = HudMK:GetActiveDungeonProfile()
-    local rowCount   = 0
+local function AcquireRow(i)
+    if HudRows[i] then return HudRows[i] end
+    local skin = HudMK.skin
+    local rowFrame = CreateFrame("Frame", nil, HudFrame)
+    local row = { frame = rowFrame }
 
-    for i, ms in ipairs(milestones) do
-        if ms.enabled then
-            rowCount = rowCount + 1
-            local yOff = -(HEADER_HEIGHT + PADDING + (rowCount - 1) * ROW_HEIGHT)
+    row.ring = skin:Icon(rowFrame, "ring-8-1", 16, "control", "ARTWORK")
+    row.ring:SetPoint("LEFT", rowFrame, "LEFT", 0, 0)
+    row.badge = skin:CreateBadge(rowFrame, 16)
+    row.badge:SetPoint("LEFT", rowFrame, "LEFT", 0, 0)
 
-            local rowFrame = CreateFrame("Frame", nil, HudFrame)
-            rowFrame:SetHeight(ROW_HEIGHT)
-            rowFrame:SetPoint("TOPLEFT", HudFrame, "TOPLEFT",  SIDE_PAD, yOff)
-            rowFrame:SetPoint("RIGHT",   HudFrame, "RIGHT",   -SIDE_PAD, 0)
-            rowFrame:Show()
+    row.label = skin:Shadow(skin:Text(rowFrame, "body", "text"))
+    row.label:SetWordWrap(false)
+    row.label:SetPoint("LEFT", rowFrame, "LEFT", 24, 0)
+    row.label:SetPoint("RIGHT", rowFrame, "RIGHT", 0, 0)
 
-            local lbl = rowFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-            lbl:SetAllPoints(rowFrame)
-            lbl:SetJustifyH("LEFT")
-            lbl:SetJustifyV("MIDDLE")
-            lbl:SetTextColor(0.9, 0.9, 0.9, 1)
-            lbl:SetText(string.format("%s  •  %s", MK_FormatForces(ms.threshold, nil, nil), ms.label))
+    row.strike = skin:Fill(rowFrame, "textMuted", "OVERLAY", 1)
+    row.strike:SetPoint("LEFT", row.label, "LEFT", 0, 0)
 
-            local strike = rowFrame:CreateTexture(nil, "OVERLAY")
-            strike:SetHeight(1)
-            strike:SetPoint("LEFT",  rowFrame, "LEFT",  0, 0)
-            strike:SetPoint("RIGHT", rowFrame, "RIGHT", 0, 0)
-            strike:SetColorTexture(0.7, 0.7, 0.7, 0.8)
-            strike:Hide()
+    local ag       = rowFrame:CreateAnimationGroup()
+    local flashOut = ag:CreateAnimation("Alpha")
+    flashOut:SetOrder(1)
+    flashOut:SetDuration(0.1)
+    flashOut:SetFromAlpha(1)
+    flashOut:SetToAlpha(0.3)
+    local flashIn  = ag:CreateAnimation("Alpha")
+    flashIn:SetOrder(2)
+    flashIn:SetDuration(0.3)
+    flashIn:SetFromAlpha(0.3)
+    flashIn:SetToAlpha(1)
+    ag:SetScript("OnFinished", function()
+        row.reached = true
+        PaintRow(row)
+    end)
+    row.flashGroup = ag
 
-            local ag       = rowFrame:CreateAnimationGroup()
-            local flashOut = ag:CreateAnimation("Alpha")
-            flashOut:SetOrder(1)
-            flashOut:SetDuration(0.1)
-            flashOut:SetFromAlpha(1)
-            flashOut:SetToAlpha(0.3)
-            local flashIn  = ag:CreateAnimation("Alpha")
-            flashIn:SetOrder(2)
-            flashIn:SetDuration(0.3)
-            flashIn:SetFromAlpha(0.3)
-            flashIn:SetToAlpha(1)
-            ag:SetScript("OnFinished", function()
-                lbl:SetTextColor(0.53, 0.53, 0.53, 1)
-                strike:Show()
-            end)
+    HudRows[i] = row
+    return row
+end
 
-            table.insert(HudRows, {
-                frame         = rowFrame,
-                label         = lbl,
-                strike        = strike,
-                flashGroup    = ag,
-                originalIndex = i,
-            })
+-- Sizes the HUD to its rows and to the game's Text Size setting.
+local function LayoutHud()
+    local Theme = LibStub("IcehunterTheme-1.0")
+    local width = math.floor(WIDTH * math.max(1, (Theme:TextScale() + 1) / 2))
+    HudFrame:SetWidth(width)
+    HudFrame.header:ClearAllPoints()
+    HudFrame.header:SetPoint("TOPLEFT", HudFrame, "TOPLEFT", PADDING, -10)
+    local y = 10 + math.ceil(HudFrame.header:GetStringHeight()) + 6
+    local rowHeight = math.max(22, Theme:FontSize("body") + 9)
+    for i, row in ipairs(HudRows) do
+        row.frame:SetShown(i <= HudCount)
+        if i <= HudCount then
+            row.frame:ClearAllPoints()
+            row.frame:SetPoint("TOPLEFT", HudFrame, "TOPLEFT", PADDING, -y)
+            row.frame:SetSize(width - PADDING * 2, rowHeight)
+            row.strike:SetHeight(Theme.Pixels(row.frame, 1))
+            row.strike:SetWidth(math.min(row.label:GetUnboundedStringWidth(), width - PADDING * 2 - 24))
+            PaintRow(row)
+            y = y + rowHeight
         end
     end
+    HudFrame:SetHeight(math.max(50, y + 8))
+end
 
-    local totalHeight = HEADER_HEIGHT + PADDING + rowCount * ROW_HEIGHT + PADDING
-    HudFrame:SetHeight(math.max(totalHeight, 50))
+local function RebuildHudRows()
+    HudCount = 0
+    for i, ms in ipairs(HudMK:GetActiveDungeonProfile()) do
+        if ms.enabled then
+            HudCount = HudCount + 1
+            local row = AcquireRow(HudCount)
+            row.flashGroup:Stop()
+            row.reached = false
+            row.originalIndex = i
+            row.label:SetText(string.format("%s  •  %s", MK_FormatForces(ms.threshold, nil, nil), ms.label))
+        end
+    end
+    LayoutHud()
 end
 
 -- -------------------------------------------------------
@@ -101,31 +123,21 @@ function MK_HUD_Init(MK)
     HudMK = MK
     local profile = MK.db.profile
 
-    HudFrame = CreateFrame("Frame", "MilestoneKeysHUDFrame", UIParent, "BackdropTemplate")
-    HudFrame:SetWidth(280)
+    local skin = MK.skin
+
+    HudFrame = CreateFrame("Frame", "MilestoneKeysHUDFrame", UIParent)
+    HudFrame:SetWidth(WIDTH)
     HudFrame:SetHeight(50)
     HudFrame:SetFrameStrata("MEDIUM")
     HudFrame:SetClampedToScreen(true)
     HudFrame:Hide()
 
-    HudFrame:SetBackdrop({
-        bgFile  = "Interface\\Buttons\\WHITE8x8",
-        tile    = false, tileSize = 0,
-        insets  = { left = 0, right = 0, top = 0, bottom = 0 },
-    })
-    HudFrame:SetBackdropColor(0, 0, 0, profile.hudFrameAlpha or 0.8)
+    local alpha = profile.hudFrameAlpha or 0.8
+    HudFrame.box = skin:Box(HudFrame, 10, { fill = "surface", border = "border", alpha = alpha, lineAlpha = alpha })
 
-    local accent = HudFrame:CreateTexture(nil, "BORDER")
-    accent:SetWidth(4)
-    accent:SetPoint("TOPLEFT",    HudFrame, "TOPLEFT",    0, 0)
-    accent:SetPoint("BOTTOMLEFT", HudFrame, "BOTTOMLEFT", 0, 0)
-    accent:SetColorTexture(0.96, 0.69, 0.13, 1)
-
-    local header = HudFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    header:SetPoint("TOPLEFT", HudFrame, "TOPLEFT",  SIDE_PAD, -PADDING)
-    header:SetPoint("RIGHT",   HudFrame, "RIGHT",   -SIDE_PAD, 0)
-    header:SetJustifyH("LEFT")
-    header:SetText("|cffF5B80EMilestones|r")
+    HudFrame.header = skin:Shadow(skin:Text(HudFrame, "eyebrow", "accent"))
+    HudFrame.header:SetText("MILESTONES")
+    skin:OnChange(LayoutHud)
 
     HudFrame:RegisterForDrag("LeftButton")
     HudFrame:SetScript("OnDragStart", function(self)
@@ -143,7 +155,7 @@ end
 function MK_HUD_OnRunStart()
     if not HudMK.db.profile.options.showHUD then return end
     RebuildHudRows()
-    if #HudRows > 0 then
+    if HudCount > 0 then
         HudFrame:Show()
     end
 end
@@ -154,17 +166,24 @@ function MK_HUD_OnRunEnd()
 end
 
 function MK_HUD_OnMilestoneTriggered(index)
-    for _, row in ipairs(HudRows) do
+    for i = 1, HudCount do
+        local row = HudRows[i]
         if row.originalIndex == index then
             row.flashGroup:Stop()
-            row.flashGroup:Play()
+            if LibStub("IcehunterTheme-1.0"):ReadGame().noFlash then
+                -- The game's "Alternate screen effects" is on: no flash, straight to done.
+                row.reached = true
+                PaintRow(row)
+            else
+                row.flashGroup:Play()
+            end
             break
         end
     end
 end
 
 function MK_HUD_SetAlpha(alpha)
-    if HudFrame then HudFrame:SetBackdropColor(0, 0, 0, alpha) end
+    if HudFrame then HudFrame.box:Set({ alpha = alpha, lineAlpha = alpha }) end
 end
 
 function MK_HUD_SetLocked(locked)

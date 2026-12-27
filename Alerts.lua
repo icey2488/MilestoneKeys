@@ -33,7 +33,6 @@ end
 -- Alert frame  (created once, reused)
 -- -------------------------------------------------------
 local AlertFrame
-local LockMenu
 
 local function SaveFramePos(profile)
     local point, _, _, x, y = AlertFrame:GetPoint(1)
@@ -52,41 +51,20 @@ local function ApplyFramePos(profile)
 end
 
 local function ShowLockMenu(frame)
-    if not LockMenu then
-        LockMenu = CreateFrame("Frame", "MKAlertLockMenu", UIParent, "UIDropDownMenuTemplate")
-    end
-
-    UIDropDownMenu_Initialize(LockMenu, function(_, level)
-        local MK      = _G["MilestoneKeys"]
-        local profile = MK.db.profile
-        local info    = UIDropDownMenu_CreateInfo()
-
-        info.text         = "Alert Frame"
-        info.isTitle      = true
-        info.notCheckable = true
-        UIDropDownMenu_AddButton(info, level)
-
-        info              = UIDropDownMenu_CreateInfo()
-        info.text         = "Lock Position"
-        info.notCheckable = true
-        info.func         = function()
+    local MK      = _G["MilestoneKeys"]
+    local profile = MK.db.profile
+    MK.skin:OpenMenu(frame, function(menu)
+        menu:Title("Alert banner")
+        menu:Button("Lock position", function()
             SaveFramePos(profile)
             frame:SetMovable(false)
             frame:EnableMouse(false)
-        end
-        UIDropDownMenu_AddButton(info, level)
-
-        info              = UIDropDownMenu_CreateInfo()
-        info.text         = "Unlock Position"
-        info.notCheckable = true
-        info.func         = function()
+        end)
+        menu:Button("Unlock position", function()
             frame:SetMovable(true)
             frame:EnableMouse(true)
-        end
-        UIDropDownMenu_AddButton(info, level)
-    end, "MENU")
-
-    ToggleDropDownMenu(1, nil, LockMenu, "cursor", 0, -3)
+        end)
+    end)
 end
 
 local function GetAlertFrame()
@@ -94,8 +72,9 @@ local function GetAlertFrame()
 
     local MK      = _G["MilestoneKeys"]
     local profile = MK.db.profile
+    local skin    = MK.skin
 
-    AlertFrame = CreateFrame("Frame", "MilestoneKeysAlertFrame", UIParent, "BackdropTemplate")
+    AlertFrame = CreateFrame("Frame", "MilestoneKeysAlertFrame", UIParent)
     AlertFrame:SetSize(420, 70)
     AlertFrame:SetFrameStrata("HIGH")
     AlertFrame:SetClampedToScreen(true)
@@ -119,51 +98,43 @@ local function GetAlertFrame()
         end
     end)
 
-    -- Backdrop — pure black base; alpha controlled by the opacity slider
-    AlertFrame:SetBackdrop({
-        bgFile  = "Interface\\Buttons\\WHITE8x8",
-        tile    = false, tileSize = 0,
-        insets  = { left = 0, right = 0, top = 0, bottom = 0 },
-    })
-    AlertFrame:SetBackdropColor(0, 0, 0, profile.alertFrameAlpha or 1.0)
+    -- Background; its alpha is controlled by the opacity slider
+    local alpha = profile.alertFrameAlpha or 1.0
+    AlertFrame.box = skin:Box(AlertFrame, 10, { fill = "surface", border = "accent", alpha = alpha, lineAlpha = alpha })
 
-    -- Accent bar (left edge)
-    local accent = AlertFrame:CreateTexture(nil, "BORDER")
-    accent:SetSize(4, 70)
-    accent:SetPoint("LEFT", AlertFrame, "LEFT", 0, 0)
-    accent:SetColorTexture(0.96, 0.69, 0.13, 1)
-
-    -- Icon (forces skull)
     local icon = AlertFrame:CreateTexture(nil, "ARTWORK")
     icon:SetSize(40, 40)
     icon:SetPoint("LEFT", AlertFrame, "LEFT", 16, 0)
     icon:SetTexture("Interface\\Icons\\Achievement_Dungeon_GloryoftheHero")
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     AlertFrame.icon = icon
 
-    -- Milestone label
-    local title = AlertFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", AlertFrame, "TOPLEFT", 64, -10)
-    title:SetPoint("RIGHT", AlertFrame, "RIGHT", -12, 0)
-    title:SetTextColor(0.96, 0.69, 0.13, 1)
-    title:SetJustifyH("LEFT")
-    AlertFrame.title = title
+    -- Milestone label, and the forces line under it
+    local title = skin:Shadow(skin:Text(AlertFrame, "title", "accent"))
+    local sub   = skin:Shadow(skin:Text(AlertFrame, "body", "text"))
+    sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+    AlertFrame.title, AlertFrame.sub = title, sub
 
-    -- Sub-label (forces %)
-    local sub = AlertFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    sub:SetPoint("BOTTOMLEFT", AlertFrame, "BOTTOMLEFT", 64, 10)
-    sub:SetPoint("RIGHT", AlertFrame, "RIGHT", -12, 0)
-    sub:SetTextColor(0.9, 0.9, 0.9, 1)
-    sub:SetJustifyH("LEFT")
-    AlertFrame.sub = sub
+    -- Grows with the text, so a long reminder or a large Text Size still fits.
+    local function Layout()
+        local width = math.floor(420 * math.max(1, (LibStub("IcehunterTheme-1.0"):TextScale() + 1) / 2))
+        title:SetWidth(width - 72 - 16)
+        sub:SetWidth(width - 72 - 16)
+        local text = title:GetStringHeight() + 4 + sub:GetStringHeight()
+        local height = math.max(70, math.ceil(text) + 24)
+        AlertFrame:SetSize(width, height)
+        title:ClearAllPoints()
+        title:SetPoint("TOPLEFT", AlertFrame, "TOPLEFT", 72, -math.floor((height - text) / 2))
+    end
+    skin:OnChange(Layout)
 
-    -- Border
-    local border = CreateFrame("Frame", nil, AlertFrame, "BackdropTemplate")
-    border:SetAllPoints()
-    border:SetBackdrop({
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 12,
-    })
-    border:SetBackdropBorderColor(0.96, 0.69, 0.13, 0.6)
+    function AlertFrame:Flash(titleText, subText)
+        title:SetText(titleText)
+        sub:SetText(subText)
+        Layout()
+        self.anim:Stop()
+        self.anim:Play()
+    end
 
     -- Animation group: fade in → hold → fade out
     local ag = AlertFrame:CreateAnimationGroup()
@@ -202,9 +173,9 @@ local function GetAlertFrame()
     return AlertFrame
 end
 
--- Called from UI.lua to get the live frame reference for the alpha slider.
-function MK_GetAlertFrame()
-    return GetAlertFrame()
+-- Called from UI.lua when the opacity slider moves.
+function MK_SetAlertAlpha(alpha)
+    GetAlertFrame().box:Set({ alpha = alpha, lineAlpha = alpha })
 end
 
 -- -------------------------------------------------------
@@ -248,11 +219,7 @@ function MK_TriggerAlert(milestone, currentPct, keystoneLevel, quantity, total)
 
     -- ── Frame ─────────────────────────────────────────────
     if hasAlert(aType, "frame") and profile.frameAlerts then
-        local f = GetAlertFrame()
-        f.title:SetText(milestone.label)
-        f.sub:SetText(string.format("%s  •  +%d Key", forcesStr, keystoneLevel))
-        f.anim:Stop()
-        f.anim:Play()
+        GetAlertFrame():Flash(milestone.label, string.format("%s  •  +%d Key", forcesStr, keystoneLevel))
     end
 end
 
@@ -269,11 +236,7 @@ function MK_ShowRerollReminder(message)
 
     print("|cffF5B80E[MilestoneKeys]|r " .. message)
 
-    local f = GetAlertFrame()
-    f.title:SetText("Keystone Reroll Available")
-    f.sub:SetText(message)
-    f.anim:Stop()
-    f.anim:Play()
+    GetAlertFrame():Flash("Keystone reroll available", message)
 
     if opts.sound then
         MK_PlaySound(profile.alertSound)

@@ -40,7 +40,7 @@ Define up to any number of force-% thresholds (1–100). When enemy forces cross
 Each milestone has independent Sound / Chat / Frame toggles with All / None shortcuts.
 
 ### In-run HUD
-A persistent, draggable frame lists all enabled milestones during a key. Triggered rows flash and dim with a strikethrough. Position and opacity are saved across sessions. Can be locked to prevent accidental dragging.
+A persistent, draggable frame lists all enabled milestones during a key. Triggered rows flash, then show a check mark and a strikethrough. Position and opacity are saved across sessions. Can be locked to prevent accidental dragging.
 
 ### Forces display modes
 Choose how forces are shown in alerts and tooltips:
@@ -57,6 +57,9 @@ If Mythic Dungeon Tools is installed, the config panel shows a **MDT Route Impor
 
 ### MDT Predictive Alerts
 With MDT installed and **MDT predictive pull alerts** enabled (Behavior group), MilestoneKeys warns you in chat when the *next* pull in your active MDT route will push forces past a milestone threshold — before you engage the pack.
+
+### Themes
+Ice, Frost, High contrast and Clear Sight (colorblind-safe), or Auto to follow the game's Colorblind Mode. The look is shared with ReadyCheck Loadouts and AutoSummon, and one button uses the same theme in all of them. The bundled fonts are under the SIL Open Font License (`Libs/IcehunterTheme-1.0/Fonts`).
 
 ### Party sync
 Optionally broadcasts a party chat message (via `MKSYNV1` prefix) when you cross a milestone, so the group sees your progress.
@@ -96,11 +99,11 @@ MilestoneKeys/
 ├── Core.lua            — Event handling, forces detection, milestone eval
 ├── Alerts.lua          — Sound / chat / frame alert delivery
 ├── HUD.lua             — In-run milestone tracker HUD
-├── UI.lua              — AceGUI config panel
+├── UI.lua              — Options window
 ├── Minimap.lua         — LibDBIcon minimap button
 ├── Sync.lua            — Party broadcast (MKSYNV1 prefix)
 ├── Predict.lua         — MDT route import & predictive pull alerts
-└── Libs/               — Bundled: Ace3, LibDataBroker, LibDBIcon
+└── Libs/               — Bundled: Ace3, LibDataBroker, LibDBIcon, IcehunterTheme (shared look)
 ```
 
 ---
@@ -110,7 +113,7 @@ MilestoneKeys/
 [`docs/API-NOTES.md`](docs/API-NOTES.md) contains the permanent technical
 reference — reverse-engineered API behaviour, known gotchas, and lessons from
 past debugging cycles. Read it before touching forces detection, sound playback,
-AceGUI backdrop opacity, or MDT integration.
+or MDT integration.
 
 [`docs/RELEASING.md`](docs/RELEASING.md) covers the per-patch TOC bump and the
 BigWigs packager release process. Read it before cutting a release — and note
