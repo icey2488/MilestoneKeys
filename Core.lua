@@ -19,14 +19,7 @@ MK.skin = LibStub("IcehunterTheme-1.0"):NewSkin(ADDON_NAME, {
 -- -------------------------------------------------------
 local DB_DEFAULTS = {
     profile = {
-        milestones = {
-            -- Each entry: { threshold=number, label=string, alertType=string, enabled=bool }
-            { threshold = 20,  label = "20% Forces",   alertType = "sound_chat", enabled = true },
-            { threshold = 40,  label = "40% Forces",   alertType = "sound_chat", enabled = true },
-            { threshold = 60,  label = "60% Forces",   alertType = "sound_chat", enabled = true },
-            { threshold = 80,  label = "80% Forces",   alertType = "sound_chat", enabled = true },
-            { threshold = 100, label = "100% Forces!", alertType = "sound_chat", enabled = true },
-        },
+        -- milestones is not here: see LoadMilestones
         dungeonProfiles = {},  -- [challengeMapID] = { milestones = {...} }
         alertSound  = "alarm",
         chatOutput  = true,
@@ -55,6 +48,92 @@ local DB_DEFAULTS = {
     },
 }
 
+-- The list a new profile starts with.
+-- Each entry: { threshold=number, label=string, alertType=string, enabled=bool }
+local DEFAULT_MILESTONES = {
+    { threshold = 20,  label = "20% Forces",   alertType = "sound_chat", enabled = true },
+    { threshold = 40,  label = "40% Forces",   alertType = "sound_chat", enabled = true },
+    { threshold = 60,  label = "60% Forces",   alertType = "sound_chat", enabled = true },
+    { threshold = 80,  label = "80% Forces",   alertType = "sound_chat", enabled = true },
+    { threshold = 100, label = "100% Forces!", alertType = "sound_chat", enabled = true },
+}
+
+-- True for an untouched copy of one of the entries above.
+local function IsPlainDefault(ms)
+    for _, d in ipairs(DEFAULT_MILESTONES) do
+        if ms.threshold == d.threshold and ms.label == d.label
+            and ms.alertType == d.alertType and ms.enabled == d.enabled then
+            return true
+        end
+    end
+    return false
+end
+
+-- Up to 1.2.0 the list above was an AceDB default. AceDB leaves out of the saved file
+-- whatever equals the default at the same position, and fills it back in at login, so
+-- deleting a default brought others back, often as duplicates. The list is now saved whole.
+--
+-- This rebuilds a list saved the old way: put back what AceDB left out, then drop the
+-- entries that can only be there because of the bug. Anything the player made or changed
+-- stays, and so does a returned default that can't be told apart from one they kept.
+local function RebuildMilestones(saved)
+    local list, last = {}, 0
+    for i in pairs(saved) do last = math.max(last, i) end
+    for i = 1, math.max(last, #DEFAULT_MILESTONES) do
+        local ms = {}
+        for k, v in pairs(DEFAULT_MILESTONES[i] or {}) do ms[k] = v end
+        for k, v in pairs(saved[i] or {}) do ms[k] = v end
+        list[i] = ms
+    end
+
+    -- Another milestone at the same %: true if one is on, false if there are only ones
+    -- turned off (dropping this one would silence that %), nil if there is none.
+    local function Covered(threshold, skip)
+        local found = false
+        for i, ms in ipairs(list) do
+            if i ~= skip and ms.threshold == threshold then
+                if ms.enabled then return true end
+                found = true
+            end
+        end
+        if found then return false end
+        return nil
+    end
+
+    -- The addon keeps the list sorted with no % twice. So when the first entry past the
+    -- saved ones isn't higher than all of them, the list really ended there.
+    local highest = 0
+    for i = 1, last do highest = math.max(highest, list[i].threshold) end
+    if last > 0 and list[last + 1] and list[last + 1].threshold <= highest then
+        for i = #list, last + 1, -1 do
+            if Covered(list[i].threshold, i) ~= false then table.remove(list, i) end
+        end
+    end
+
+    -- Duplicates that a later edit sorted into the list.
+    for i = #list, 1, -1 do
+        if IsPlainDefault(list[i]) and Covered(list[i].threshold, i) then table.remove(list, i) end
+    end
+    table.sort(list, function(a, b) return a.threshold < b.threshold end)
+    return list
+end
+
+local function LoadMilestones(profile)
+    local saved = profile.milestones
+    local whole = profile.milestonesSavedWhole and saved ~= nil
+    if whole then
+        -- An older version run in between saves the old way again: gaps or missing fields.
+        local count = 0
+        for _, ms in pairs(saved) do
+            count = count + 1
+            if not ms.threshold or not ms.label or not ms.alertType or ms.enabled == nil then whole = false end
+        end
+        if count ~= #saved then whole = false end
+    end
+    if not whole then profile.milestones = RebuildMilestones(saved or {}) end
+    profile.milestonesSavedWhole = true
+end
+
 -- -------------------------------------------------------
 -- Internal state  (reset on every key start)
 -- -------------------------------------------------------
@@ -74,6 +153,7 @@ local State = {
 -- -------------------------------------------------------
 function MK:OnInitialize()
     self.db = LibStub("AceDB-3.0"):New("MilestoneKeysDB", DB_DEFAULTS, true)
+    LoadMilestones(self.db.profile)
     self.skin:Apply()
     MK_UI_Init(self)
     MK_Minimap_Init(self)

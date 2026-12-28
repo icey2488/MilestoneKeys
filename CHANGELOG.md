@@ -14,6 +14,7 @@
 
 ### Fixed
 - Auto-selecting the current dungeon outside a running key now matches on the instance ID instead of the dungeon's name. `C_ChallengeMode.GetMapUIInfo` has returned the instance map ID as its sixth value since patch 11.2.0, the same number `GetInstanceInfo` gives as its eighth. Names with punctuation (Magisters' Terrace, Uldaman: Legacy of Tyr) can differ between the two APIs; IDs cannot. The old name match stays as a fallback.
+- Default milestones you delete stay deleted. They came back at the next login, often as duplicates. Lists already affected are cleaned up the first time you log in: duplicate defaults go, and anything you made or changed stays. A default that came back without being a duplicate can't be told from one you kept, so delete it once more if you see it.
 - The minimap button stays hidden after you log back in when "Show minimap button" is off. LibDBIcon showed it again at login.
 - The MDT route list starts on the first saved route. It could point at MDT's empty "New Route" entry, and then "Calculate & Add" found no data.
 
