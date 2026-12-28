@@ -77,6 +77,11 @@ local function AcquireRow(i)
     return row
 end
 
+-- A HUD that is only up as a preview. During a key with the HUD on, it is the real one.
+local function IsOnlyPreview()
+    return IsPreviewMode and not (HudMK:IsRunActive() and HudMK.db.profile.options.showHUD)
+end
+
 -- Sizes the HUD to its rows and to the game's Text Size setting.
 local function LayoutHud()
     local Theme = LibStub("IcehunterTheme-1.0")
@@ -84,6 +89,7 @@ local function LayoutHud()
     HudFrame:SetWidth(width)
     HudFrame.header:ClearAllPoints()
     HudFrame.header:SetPoint("TOPLEFT", HudFrame, "TOPLEFT", PADDING, -10)
+    HudFrame.close:SetShown(IsOnlyPreview())
     local y = 10 + math.ceil(HudFrame.header:GetStringHeight()) + 6
     local rowHeight = math.max(22, Theme:FontSize("body") + 9)
     for i, row in ipairs(HudRows) do
@@ -137,6 +143,17 @@ function MK_HUD_Init(MK)
 
     HudFrame.header = skin:Shadow(skin:Text(HudFrame, "eyebrow", "accent"))
     HudFrame.header:SetText("MILESTONES")
+
+    -- Closes the preview. It is not there during a key.
+    HudFrame.close = skin:CreateButton(HudFrame, {
+        icon = "cross", height = 22, iconSize = 9, tooltip = "Close",
+        onClick = function()
+            if IsPreviewMode then MK_HUD_TogglePreview() end
+            MK_UI_Refresh()   -- the options page's button goes back to "Preview HUD"
+        end,
+    })
+    HudFrame.close:SetPoint("TOPRIGHT", HudFrame, "TOPRIGHT", -6, -6)
+    HudFrame.close:Hide()
     skin:OnChange(LayoutHud)
 
     HudFrame:RegisterForDrag("LeftButton")
@@ -203,7 +220,7 @@ function MK_HUD_TogglePreview()
     if IsPreviewMode then
         RebuildHudRows()
         HudFrame:Show()
-    elseif not HudMK:IsRunActive() then
+    elseif not (HudMK:IsRunActive() and HudMK.db.profile.options.showHUD) then
         HudFrame:Hide()
     end
 end

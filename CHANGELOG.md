@@ -4,6 +4,7 @@
 ### Added
 - Four themes, shared with ReadyCheck Loadouts and AutoSummon: Ice (dark), Frost (light), High contrast and Clear Sight (colorblind-safe). Auto, the default, uses Ice and moves to Clear Sight when the game's Colorblind Mode is on. Saved to `db.profile.theme`.
 - The options window, HUD and alert banner follow the game's Text Size setting. Reached milestones on the HUD get a check mark as well as the line through them, and the HUD skips its flash when the game's setting to turn off screen flashes is on.
+- The test alert and the HUD preview have an X at the top right to close them. Alerts and the HUD during a key don't show it.
 
 ### Changed
 - The options window is rebuilt on the shared look and split into pages: Milestones, Alerts, HUD, Behavior and Appearance. Every setting, profile and saved position carries over, and it closes with Escape. A milestone's name and % are now saved when you click away, not only on Enter.

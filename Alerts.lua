@@ -115,11 +115,24 @@ local function GetAlertFrame()
     sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
     AlertFrame.title, AlertFrame.sub = title, sub
 
+    -- Closes a test alert. Real alerts leave it out: they fade on their own, and a button
+    -- there could catch a click in the middle of a pull.
+    AlertFrame.close = skin:CreateButton(AlertFrame, {
+        icon = "cross", height = 24, iconSize = 10, tooltip = "Close",
+        onClick = function()
+            AlertFrame.anim:Stop()
+            AlertFrame:Hide()
+        end,
+    })
+    AlertFrame.close:SetPoint("TOPRIGHT", AlertFrame, "TOPRIGHT", -10, -10)
+    AlertFrame.close:Hide()
+
     -- Grows with the text, so a long reminder or a large Text Size still fits.
     local function Layout()
         local width = math.floor(420 * math.max(1, (LibStub("IcehunterTheme-1.0"):TextScale() + 1) / 2))
-        title:SetWidth(width - 72 - 16)
-        sub:SetWidth(width - 72 - 16)
+        local right = AlertFrame.close:IsShown() and 42 or 16
+        title:SetWidth(width - 72 - right)
+        sub:SetWidth(width - 72 - right)
         local text = title:GetStringHeight() + 4 + sub:GetStringHeight()
         local height = math.max(70, math.ceil(text) + 24)
         AlertFrame:SetSize(width, height)
@@ -128,7 +141,8 @@ local function GetAlertFrame()
     end
     skin:OnChange(Layout)
 
-    function AlertFrame:Flash(titleText, subText)
+    function AlertFrame:Flash(titleText, subText, isTest)
+        self.close:SetShown(isTest or false)
         title:SetText(titleText)
         sub:SetText(subText)
         Layout()
@@ -219,7 +233,8 @@ function MK_TriggerAlert(milestone, currentPct, keystoneLevel, quantity, total)
 
     -- ── Frame ─────────────────────────────────────────────
     if hasAlert(aType, "frame") and profile.frameAlerts then
-        GetAlertFrame():Flash(milestone.label, string.format("%s  •  +%d Key", forcesStr, keystoneLevel))
+        GetAlertFrame():Flash(milestone.label, string.format("%s  •  +%d Key", forcesStr, keystoneLevel),
+            milestone.isTest)
     end
 end
 
@@ -229,14 +244,14 @@ end
 -- Always prints to chat and flashes the existing on-screen alert frame;
 -- sound is gated by its own toggle. Local-only -- never sent to the party.
 -- -------------------------------------------------------
-function MK_ShowRerollReminder(message)
+function MK_ShowRerollReminder(message, isTest)
     local MK      = _G["MilestoneKeys"]
     local profile = MK.db.profile
     local opts    = profile.rerollReminder or {}
 
     print("|cffF5B80E[MilestoneKeys]|r " .. message)
 
-    GetAlertFrame():Flash("Keystone reroll available", message)
+    GetAlertFrame():Flash("Keystone reroll available", message, isTest)
 
     if opts.sound then
         MK_PlaySound(profile.alertSound)

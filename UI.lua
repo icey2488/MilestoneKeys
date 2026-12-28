@@ -37,12 +37,12 @@ function MK_UI_Init(MK)
         if cmd == "test" then
             local kLevel = MK:GetKeystoneLevel()
             MK_TriggerAlert(
-                { label = "Test Alert", alertType = "sound_chat_frame" },
+                { label = "Test Alert", alertType = "sound_chat_frame", isTest = true },
                 42.7,
                 kLevel > 0 and kLevel or 10
             )
         elseif cmd == "reroll" and rest == "test" then
-            MK_ShowRerollReminder("Timed +12 Ara-Kara. You can reroll your +11 Priory at Lindormi before you leave.")
+            MK_ShowRerollReminder("Timed +12 Ara-Kara. You can reroll your +11 Priory at Lindormi before you leave.", true)
         elseif cmd == "" then
             MK_UI_Toggle(MK)
         else
@@ -535,7 +535,7 @@ local function BuildPanel(MK)
                 onClick = function()
                     local kLevel = MK:GetKeystoneLevel()
                     MK_TriggerAlert(
-                        { label = "Test Milestone", alertType = "sound_chat_frame" },
+                        { label = "Test Milestone", alertType = "sound_chat_frame", isTest = true },
                         42.7,
                         kLevel > 0 and kLevel or 10
                     )
