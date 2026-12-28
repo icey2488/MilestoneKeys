@@ -89,7 +89,8 @@ Reference: [Getting the current interface number](https://warcraft.wiki.gg/wiki/
      green build, so it will not announce itself.
 
 6. **Verify the artifact.** Download the zip from the GitHub release and confirm
-   it contains `Libs/` (pulled fresh from upstream, not the committed copies),
+   it contains `Libs/` (pulled fresh from upstream, not the committed copies,
+   except `Libs/IcehunterTheme-1.0` with its fonts, textures and licenses),
    your curated `CHANGELOG.md`, and no `docs/`, `README.md`, or `.github/`.
 
 ---
@@ -120,11 +121,13 @@ site, add its ID line, set the secret). Until then those env lines are inert.
 - `.pkgmeta` `externals` replaces the committed `Libs/` with fresh upstream
   checkouts at build time. The committed copies exist only so the addon loads
   from a local working directory — they are never what ships.
+  `Libs/IcehunterTheme-1.0` is the exception: it has no upstream, so the committed
+  copy ships. The same copy is in ReadyCheckLoadouts and AutoSummon.
 - `CHANGELOG.md` is deliberately not in the `ignore` list. The packager reads the
   manual changelog from the checkout, so the *upload* text would be correct
   either way, but an ignored file never reaches the package directory and the
   release zip would ship with no changelog at all. Do not re-add it to `ignore`.
 - Releases through v1.1.2 predate the `manual-changelog` directive, so they
   shipped a packager-generated commit dump. That is expected, not a regression.
-- The addon is single-flavor (retail only, one `## Interface` line), so
+- The addon is single-flavor (retail only, one `## Interface` line that can list several patches), so
   `enable-toc-creation` is not needed.

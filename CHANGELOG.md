@@ -1,26 +1,26 @@
 # MilestoneKeys Changelog
 
-## [1.2.1] - Unreleased
+## [1.3.0] - 2026-12-28
+
+A new look, shared with ReadyCheck Loadouts and AutoSummon. Your settings, profiles and window positions carry over. Restart the game after updating so the new fonts load.
+
 ### Added
-- Four themes, shared with ReadyCheck Loadouts and AutoSummon: Ice (dark), Frost (light), High contrast and Clear Sight (colorblind-safe). Auto, the default, uses Ice and moves to Clear Sight when the game's Colorblind Mode is on. Saved to `db.profile.theme`.
-- The options window, HUD and alert banner follow the game's Text Size setting. Reached milestones on the HUD get a check mark as well as the line through them, and the HUD skips its flash when the game's setting to turn off screen flashes is on.
-- The test alert and the HUD preview have an X at the top right to close them. Alerts and the HUD during a key don't show it.
+- **Four themes:** Ice (dark), Frost (light), High contrast and Clear Sight (colorblind-safe). Auto, the default, uses Ice and switches to Clear Sight when the game's Colorblind Mode is on.
+- The options window, HUD and alert banner follow the game's Text Size setting.
+- Reached milestones on the HUD get a check mark as well as the line through them.
+- The test alert and the HUD preview have an X to close them. Alerts and the HUD during a key don't show it.
 
 ### Changed
-- The options window is rebuilt on the shared look and split into pages: Milestones, Alerts, HUD, Behavior and Appearance. Every setting, profile and saved position carries over, and it closes with Escape. A milestone's name and % are now saved when you click away, not only on Enter.
-- The alert banner, HUD, minimap menu and banner menu use the same look.
-- AceGUI-3.0 is no longer bundled; nothing uses it now.
-- TOC `## Interface` now lists `120107, 120200` (patch 12.1.7 and 12.2.0, Midnight: Eclipse). The addon loads clean on live today and on 12.2 when it ships.
+- The options window has pages instead of one long scroll: Milestones, Alerts, HUD, Behavior and Appearance. Escape closes it.
+- A milestone's name and % save when you click away, not only when you press Enter.
+- The HUD skips its flash when the game's Alternate Full Screen Effects setting is on.
+- Marked for patch 12.1.7 and 12.2.0.
 
 ### Fixed
-- Auto-selecting the current dungeon outside a running key now matches on the instance ID instead of the dungeon's name. `C_ChallengeMode.GetMapUIInfo` has returned the instance map ID as its sixth value since patch 11.2.0, the same number `GetInstanceInfo` gives as its eighth. Names with punctuation (Magisters' Terrace, Uldaman: Legacy of Tyr) can differ between the two APIs; IDs cannot. The old name match stays as a fallback.
-- Default milestones you delete stay deleted. They came back at the next login, often as duplicates. Lists already affected are cleaned up the first time you log in: duplicate defaults go, and anything you made or changed stays. A default that came back without being a duplicate can't be told from one you kept, so delete it once more if you see it.
-- The minimap button stays hidden after you log back in when "Show minimap button" is off. LibDBIcon showed it again at login.
-- The MDT route list starts on the first saved route. It could point at MDT's empty "New Route" entry, and then "Calculate & Add" found no data.
-
-### Notes
-- **No dungeon data changes are needed for the Season 3 pool.** It is read at runtime as before. Season 3 pool for reference: Thraegar's Stand (new in 12.2), Magisters' Terrace, Maisara Caverns (Midnight); The Underrot (BfA); Iron Docks (WoD); Sanguine Depths (Shadowlands); The Stonecore (Cataclysm); Uldaman: Legacy of Tyr (Dragonflight).
-- Predictive pull alerts need an MDT release with Season 3 routes. Without one, the MDT section stays empty for the new dungeons; milestones still work.
+- Default milestones you delete stay deleted. They used to come back at the next login, often as duplicates. Lists already affected are cleaned up the first time you log in, and anything you made or changed stays. If a default came back without being a duplicate, delete it once more.
+- The minimap button stays hidden after you log back in when you've turned it off.
+- The options window picks the right dungeon when the game spells its name differently in two places, such as Magisters' Terrace.
+- The MDT route list no longer starts on an empty route.
 
 ## [1.2.0] - 2026-10-11
 ### Added

@@ -76,7 +76,7 @@ table across `SCENARIO_CRITERIA_UPDATE` events.
 
 ## 2. AceGUI Backdrop Texture Gotchas
 
-> Since 1.2.1 the options window, HUD and alert banner are drawn by
+> Since 1.3.0 the options window, HUD and alert banner are drawn by
 > `Libs/IcehunterTheme-1.0` and AceGUI is no longer bundled. This section is kept
 > for the alpha rules, which still apply to any texture.
 
@@ -214,7 +214,7 @@ Surface this fallback visibly in the UI rather than silently falling back.
 
 ### AceGUI frame position persistence
 
-> Since 1.2.1 `UI.lua` reads and writes the same `db.profile.uiState` fields
+> Since 1.3.0 `UI.lua` reads and writes the same `db.profile.uiState` fields
 > (`top`, `left`, `width`, `height`) itself, so positions saved by AceGUI still work.
 
 `AceGUI Frame:SetStatusTable(tbl)` handles position and size persistence
