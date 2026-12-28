@@ -1,6 +1,6 @@
 # MilestoneKeys Changelog
 
-## [1.3.0] - 2026-12-28
+## [1.3.0] - 2026-12-27
 
 A new look, shared with ReadyCheck Loadouts and AutoSummon. Your settings, profiles and window positions carry over. Restart the game after updating so the new fonts load.
 
